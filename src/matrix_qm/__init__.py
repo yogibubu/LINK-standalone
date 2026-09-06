@@ -17,6 +17,10 @@ from .method_dialects import (
     load_backend_method_dialects as load_backend_method_dialects,
     validate_backend_method_dialects as validate_backend_method_dialects,
 )
+from .hessian_guess import (
+    HessianGuessLevel as HessianGuessLevel,
+    default_initial_hessian_level as default_initial_hessian_level,
+)
 
 from .capabilities import (
     QM_CAPABILITY_REGISTRY_V2_ID as QM_CAPABILITY_REGISTRY_V2_ID,

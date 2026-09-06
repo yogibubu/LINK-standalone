@@ -1065,6 +1065,63 @@ class GeometryEvaluationService:
         self._optimizer_metric_cache: OrderedDict[bytes, np.ndarray] = OrderedDict()
         self._coordinate_differential_cache_limit = 8
         self._state_reference = None
+        self._tblite_session = None
+        self._pyscf_session = None
+        self._pyfock_session = None
+        self._openmm_session = None
+        if self.backend is not None and _normalized_backend_name(self.backend.name) == "tblite":
+            from matrix_xtb import TbliteSession
+
+            self._tblite_session = TbliteSession(
+                self.atoms,
+                charge=self.backend.charge,
+                multiplicity=self.backend.multiplicity,
+                method=self.backend.method or "GFN2-xTB",
+            )
+        if (
+            self.backend is not None
+            and _normalized_backend_name(self.backend.name) == "pyscf"
+            and self.backend.dispersion_contract is None
+            and "hessian"
+            not in {str(item).strip().casefold() for item in self.backend.properties}
+        ):
+            from matrix_pyscf import PySCFResidentCalculator
+
+            self._pyscf_session = PySCFResidentCalculator(
+                self.atoms,
+                self.reference_coordinates,
+                method=self.backend.method or self.backend.route or "HF",
+                reference=self.backend.reference,
+                basis=self.backend.basis or "sto-3g",
+                charge=self.backend.charge,
+                multiplicity=self.backend.multiplicity,
+                density_fitting=True,
+                processors=self.backend.processors,
+            )
+        if self.backend is not None and _normalized_backend_name(self.backend.name) == "pyfock":
+            from .pyfock_resident import PyFockResidentSession
+
+            self._pyfock_session = PyFockResidentSession(
+                self.atoms,
+                self.reference_coordinates,
+                basis_name=self.backend.basis or "sto-3g",
+                method=self.backend.method or self.backend.route or "HF",
+                charge=self.backend.charge,
+                processors=self.backend.processors,
+            )
+        if self.backend is not None and _normalized_backend_name(self.backend.name) == "openmm":
+            from .openmm_resident import OpenMMResidentSession
+
+            self._openmm_session = OpenMMResidentSession(
+                self.atoms,
+                self.reference_coordinates,
+                potential=self.backend.method or self.backend.route or "aimnet2",
+                charge=self.backend.charge,
+                multiplicity=self.backend.multiplicity,
+                bonds=self.backend.topology_bonds,
+                system_xml=self.backend.force_field,
+                platform=self.backend.device,
+            )
         self._cv_atomic_numbers: tuple[int, ...] = ()
         self._cv_bonded_pairs: tuple[tuple[int, int], ...] = ()
         self._fd_initial_max_gradient: float | None = None
@@ -3966,6 +4023,10 @@ class GeometryEvaluationService:
             (point,),
             backend,
             run_dir=point_run_dir,
+            tblite_session=self._tblite_session,
+            pyscf_session=self._pyscf_session,
+            pyfock_session=self._pyfock_session,
+            openmm_session=self._openmm_session,
         )
         result = results[0]
         if point.result_path is not None:
@@ -8854,6 +8915,52 @@ def build_optimizer_hessian_seed(
             timeout=timeout,
             hessian_kind=normalized_kind,
         )
+    if name == "pyscf":
+        from matrix_pyscf import pyscf_cartesian_hessian
+
+        geometry = read_xyzin_geometry(Path(xyzin_path))
+        evaluation = pyscf_cartesian_hessian(
+            geometry.atoms,
+            geometry.coordinates_angstrom,
+            method=method or "HF",
+            basis=basis or "STO-3G",
+            charge=charge,
+            multiplicity=multiplicity,
+        )
+        cartesian = np.asarray(evaluation.hessian_hartree_per_bohr2, dtype=float)
+        artifact = root / "pyscf_cartesian_hessian.json"
+        artifact.write_text(
+            json.dumps(
+                {
+                    "schema": "matrix.link.initial_hessian.pyscf.v1",
+                    "method": method or "HF",
+                    "basis": basis or "STO-3G",
+                    "charge": int(charge),
+                    "multiplicity": int(multiplicity),
+                    "derivative": evaluation.derivative,
+                    "gradient_evaluations": evaluation.gradient_evaluations,
+                    "units": "hartree/bohr^2",
+                    "hessian": cartesian.tolist(),
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        projected = (
+            optimizer_hessian_from_force_field_cartesian(
+                cartesian,
+                model,
+                xyzin_path=xyzin_path,
+                coordinates_angstrom=np.asarray(
+                    geometry.coordinates_angstrom, dtype=float
+                ),
+            )
+            if normalized_kind == "force_field"
+            else optimizer_hessian_from_cartesian(cartesian, model)
+        )
+        return projected, artifact
     if name == "gaussian":
         hessian, log_path = build_optimizer_hessian_from_gaussian_job(
             xyzin_path,
@@ -9086,6 +9193,8 @@ def _default_hessian_output_name(engine: str) -> str:
         return "mrcc.out"
     if engine == "xtb":
         return "hessian"
+    if engine == "pyscf":
+        return "pyscf_cartesian_hessian.json"
     return "hessian.out"
 
 

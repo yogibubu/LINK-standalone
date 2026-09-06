@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import redirect_stdout
 import threading
@@ -237,6 +238,7 @@ class QMScanBackend:
     oniom_atom_types: tuple[str, ...] = ()
     oniom_low_route: str = "#p UFF Force"
     gaussian_connectivity_bonds: tuple[tuple[int, int, float], ...] | None = None
+    topology_bonds: tuple[tuple[int, int], ...] = ()
     processors: int = 1
     memory_gb: int | None = None
     force_field: Path | None = None
@@ -287,6 +289,7 @@ class QMScanBackend:
             raise ValueError("linear_composite requires at least one composite term")
         object.__setattr__(self, "composite_terms", terms)
         object.__setattr__(self, "composite_parallel_workers", workers)
+        object.__setattr__(self, "topology_bonds", tuple(tuple(int(i) for i in pair) for pair in self.topology_bonds))
 
 
 def prepare_pes_exploration_geometry(
@@ -680,6 +683,10 @@ def run_qm_scan_points(
     *,
     run_dir: Path | str | None = None,
     exploration_policy: PESExplorationPolicy | None = None,
+    tblite_session: object | None = None,
+    pyscf_session: object | None = None,
+    pyfock_session: object | None = None,
+    openmm_session: object | None = None,
 ) -> tuple[PointEvaluationResult, ...]:
     """Run prepared scan points with a MATRIX electronic-structure adapter.
 
@@ -756,7 +763,70 @@ def run_qm_scan_points(
         point_dir = root / f"point_{point.index:04d}"
         point_dir.mkdir(parents=True, exist_ok=True)
         try:
-            result = _run_qm_scan_point(name, spec, geometry.atoms, point, point_dir)
+            if name == "tblite" and tblite_session is None:
+                from matrix_xtb import TbliteSession
+
+                tblite_session = TbliteSession(
+                    geometry.atoms,
+                    charge=spec.charge,
+                    multiplicity=spec.multiplicity,
+                    method=spec.method or "GFN2-xTB",
+                )
+            if (
+                name == "pyscf"
+                and pyscf_session is None
+                and spec.dispersion_contract is None
+                and "hessian"
+                not in {str(item).strip().casefold() for item in spec.properties}
+            ):
+                from matrix_pyscf import PySCFResidentCalculator
+
+                pyscf_session = PySCFResidentCalculator(
+                    geometry.atoms,
+                    geometry.coordinates_angstrom,
+                    method=spec.method or spec.route or "HF",
+                    reference=spec.reference,
+                    basis=spec.basis or "sto-3g",
+                    charge=spec.charge,
+                    multiplicity=spec.multiplicity,
+                    density_fitting=True,
+                    processors=spec.processors,
+                )
+            if name == "pyfock" and pyfock_session is None:
+                from .pyfock_resident import PyFockResidentSession
+
+                pyfock_session = PyFockResidentSession(
+                    geometry.atoms,
+                    geometry.coordinates_angstrom,
+                    basis_name=spec.basis or "sto-3g",
+                    method=spec.method or spec.route or "HF",
+                    charge=spec.charge,
+                    processors=spec.processors,
+                )
+            if name == "openmm" and openmm_session is None:
+                from .openmm_resident import OpenMMResidentSession
+
+                openmm_session = OpenMMResidentSession(
+                    geometry.atoms,
+                    point.coordinates_angstrom,
+                    potential=spec.method or spec.route or "aimnet2",
+                    charge=spec.charge,
+                    multiplicity=spec.multiplicity,
+                    bonds=spec.topology_bonds,
+                    system_xml=spec.force_field,
+                    platform=spec.device,
+                )
+            result = _run_qm_scan_point(
+                name,
+                spec,
+                geometry.atoms,
+                point,
+                point_dir,
+                tblite_session=tblite_session,
+                pyscf_session=pyscf_session,
+                pyfock_session=pyfock_session,
+                openmm_session=openmm_session,
+            )
             result = _prefer_full_precision_derivative_artifact(result, point, point_dir)
             result = replace(
                 result,
@@ -1198,8 +1268,11 @@ def _normalized_backend_name(name: str) -> str:
         "molpro": "molpro",
         "mrcc": "mrcc",
         "xtb": "xtb",
+        "tblite": "tblite",
         "pyscf": "pyscf",
         "pyfock": "pyfock",
+        "openmm": "openmm",
+        "openmmml": "openmm",
         "et": "et",
         "zaff": "zaff",
             "linearcomposite": "linear_composite",
@@ -1280,6 +1353,11 @@ def _run_qm_scan_point(
     atoms: tuple[str, ...],
     point: ScanPoint,
     point_dir: Path,
+    *,
+    tblite_session: object | None = None,
+    pyscf_session: object | None = None,
+    pyfock_session: object | None = None,
+    openmm_session: object | None = None,
 ) -> PointEvaluationResult:
     if name == "linear_composite":
         return _run_linear_composite_scan_point(spec, atoms, point, point_dir)
@@ -1297,10 +1375,20 @@ def _run_qm_scan_point(
         return _run_cfour_scan_point(spec, atoms, point, point_dir)
     if name == "xtb":
         return _run_xtb_scan_point(spec, atoms, point, point_dir)
+    if name == "tblite":
+        return _run_tblite_scan_point(spec, atoms, point, tblite_session)
+    if name == "openmm":
+        return _run_openmm_scan_point(spec, point, openmm_session)
     if name == "pyscf":
+        if pyscf_session is not None and "hessian" not in {
+            str(item).strip().casefold() for item in spec.properties
+        }:
+            return _run_resident_pyscf_scan_point(spec, point, pyscf_session)
         return _run_pyscf_scan_point(spec, atoms, point, point_dir)
     if name == "pyfock":
-        return _run_pyfock_scan_point(spec, atoms, point, point_dir)
+        return _run_pyfock_scan_point(
+            spec, atoms, point, point_dir, session=pyfock_session
+        )
     if name == "et":
         return _run_et_scan_point(spec, atoms, point, point_dir)
     if name == "zaff":
@@ -1393,7 +1481,12 @@ def qm_scan_backend_from_dict(payload: Mapping[str, object]) -> QMScanBackend:
         else item
         for item in terms
     )
-    for key in ("extra_args", "oniom_high_atoms", "oniom_atom_types"):
+    for key in (
+        "extra_args",
+        "oniom_high_atoms",
+        "oniom_atom_types",
+        "topology_bonds",
+    ):
         if key in data and isinstance(data[key], list):
             data[key] = tuple(data[key])
     if isinstance(data.get("properties"), list):
@@ -2221,6 +2314,146 @@ def _run_xtb_scan_point(
     )
 
 
+def _run_tblite_scan_point(
+    spec: QMScanBackend,
+    atoms: tuple[str, ...],
+    point: ScanPoint,
+    session: object | None,
+) -> PointEvaluationResult:
+    requested_mode = str(spec.gradient_mode).strip().casefold()
+    requested = (
+        {str(item).strip().casefold() for item in spec.properties}
+        if spec.properties
+        else (
+            {"energy"}
+            if requested_mode in {"energy", "numerical", "link-numerical"}
+            else {"energy", "gradient"}
+        )
+    )
+    unsupported = requested - {"energy", "gradient"}
+    if unsupported:
+        raise ValueError(
+            "unsupported tblite point properties: " + ", ".join(sorted(unsupported))
+        )
+    if session is None:
+        from matrix_xtb import TbliteSession
+
+        session = TbliteSession(
+            atoms,
+            charge=spec.charge,
+            multiplicity=spec.multiplicity,
+            method=spec.method or "GFN2-xTB",
+        )
+    include_gradient = "gradient" in requested
+    evaluation = session.evaluate(point.coordinates_angstrom)
+    return PointEvaluationResult(
+        point_index=point.index,
+        displacement=point.displacement,
+        energy_hartree=evaluation.energy_hartree,
+        gradient_hartree_per_bohr=(
+            evaluation.gradient_hartree_per_bohr if include_gradient else None
+        ),
+        backend_coordinates_angstrom=point.coordinates_angstrom,
+        source="tblite GFN2-xTB (resident)",
+        execution={
+            "engine": "tblite",
+            "method": spec.method or "GFN2-xTB",
+            "process_launches": 0,
+            "energy_evaluations": 1,
+            "gradient_evaluations": int(include_gradient),
+            "electronic_state_reuse": True,
+        },
+    )
+
+
+def _run_openmm_scan_point(
+    spec: QMScanBackend,
+    point: ScanPoint,
+    session: object | None,
+) -> PointEvaluationResult:
+    if session is None:
+        raise RuntimeError("OpenMM point evaluation requires a resident session")
+    requested = {
+        str(item).strip().casefold()
+        for item in (spec.properties or ("energy", "gradient"))
+    }
+    unsupported = requested - {"energy", "gradient"}
+    if unsupported:
+        raise ValueError(
+            "unsupported OpenMM point properties: " + ", ".join(sorted(unsupported))
+        )
+    evaluation = session.evaluate(point.coordinates_angstrom)
+    include_gradient = "gradient" in requested
+    return PointEvaluationResult(
+        point_index=point.index,
+        displacement=point.displacement,
+        energy_hartree=evaluation.energy_hartree,
+        gradient_hartree_per_bohr=(
+            evaluation.gradient_hartree_per_bohr if include_gradient else None
+        ),
+        backend_coordinates_angstrom=point.coordinates_angstrom,
+        source=f"OpenMM {evaluation.potential} (resident)",
+        execution={
+            "engine": "openmm",
+            "potential": evaluation.potential,
+            "process_launches": 0,
+            "energy_evaluations": 1,
+            "gradient_evaluations": int(include_gradient),
+        },
+    )
+
+
+def _run_resident_pyscf_scan_point(
+    spec: QMScanBackend,
+    point: ScanPoint,
+    session: object,
+) -> PointEvaluationResult:
+    requested_mode = str(spec.gradient_mode).strip().casefold()
+    requested = (
+        {str(item).strip().casefold() for item in spec.properties}
+        if spec.properties
+        else (
+            {"energy"}
+            if requested_mode in {"energy", "numerical", "link-numerical"}
+            else {"energy", "gradient"}
+        )
+    )
+    unsupported = requested - {"energy", "gradient"}
+    if unsupported:
+        raise ValueError(
+            "unsupported resident PySCF point properties: "
+            + ", ".join(sorted(unsupported))
+        )
+    include_gradient = "gradient" in requested
+    started = time.perf_counter()
+    evaluation = session.evaluate(
+        point.coordinates_angstrom,
+        include_gradient=include_gradient,
+    )
+    elapsed = time.perf_counter() - started
+    return PointEvaluationResult(
+        point_index=point.index,
+        displacement=point.displacement,
+        energy_hartree=evaluation.energy_hartree,
+        gradient_hartree_per_bohr=(
+            evaluation.gradient_hartree_per_bohr if include_gradient else None
+        ),
+        backend_coordinates_angstrom=point.coordinates_angstrom,
+        source=f"PySCF {spec.method or spec.route or 'HF'}/{spec.basis or 'sto-3g'} (resident)",
+        execution={
+            "backend": "pyscf",
+            "calculator": "resident_gradient_scanner",
+            "process_launches": 0,
+            "energy_evaluations": 1,
+            "gradient_evaluations": int(include_gradient),
+            "scf_cycles": int(evaluation.scf_cycles),
+            "electronic_state_reuse": True,
+            "wall_time_seconds_backend": elapsed,
+            "wall_time_seconds_total": elapsed,
+        },
+    )
+
+
 def _run_pyscf_scan_point(
     spec: QMScanBackend,
     atoms: tuple[str, ...],
@@ -2324,6 +2557,8 @@ def _run_pyfock_scan_point(
     atoms: tuple[str, ...],
     point: ScanPoint,
     point_dir: Path,
+    *,
+    session: object | None = None,
 ) -> PointEvaluationResult:
     """Evaluate a LINK point with PyFock's in-process CPU implementation."""
 
@@ -2334,41 +2569,45 @@ def _run_pyfock_scan_point(
             "PyFock supports analytic gradients for DFT LDA/GGA/meta-GGA; use "
             "gradient_mode='analytic' or 'energy'"
         )
-    try:
-        from pyfock import Basis, DFT, DFT_Grad, DFT_NumGrad, Mol, project_density_between_bases
-        if spec.reuse_density_projection:
+    if session is None:
+        from .pyfock_resident import PyFockResidentSession
+
+        session = PyFockResidentSession(
+            atoms,
+            point.coordinates_angstrom,
+            basis_name=str(spec.basis or "sto-3g"),
+            method=str(spec.method or spec.route or "HF"),
+            charge=int(spec.charge),
+            processors=max(1, int(spec.processors)),
+        )
+    DFT = session.DFT
+    DFT_Grad = session.DFT_Grad
+    DFT_NumGrad = session.DFT_NumGrad
+    projection_available = False
+    if spec.reuse_density_projection:
+        try:
             from pyfock import (
                 extrapolate_density,
                 project_density_between_bases,
                 project_operator_between_bases,
             )
             from pyfock.Integrals import overlap_mat_symm
-    except ImportError as exc:
-        raise RuntimeError(
-            "PyFock backend requested but pyfock is not installed in the Matrix environment"
-        ) from exc
+            projection_available = True
+        except ImportError:
+            projection_available = False
     method = str(spec.method or spec.route or "HF").strip()
     basis_name = str(spec.basis or "sto-3g").strip()
-    pyfock_atoms = [
-        [symbol, *map(float, xyz)]
-        for symbol, xyz in zip(atoms, point.coordinates_angstrom)
-    ]
-    molecule = Mol(atoms=pyfock_atoms, charge=int(spec.charge))
-    basis = Basis(molecule, {"all": Basis.load(mol=molecule, basis_name=basis_name)})
+    molecule = session.molecule(point.coordinates_angstrom)
+    basis = session.basis(molecule, basis_name)
     projection_key = (
         tuple(atoms), int(spec.charge), int(spec.multiplicity),
         method.casefold(), basis_name.casefold(),
     )
     previous = None
-    if spec.reuse_density_projection:
+    if spec.reuse_density_projection and projection_available:
         with _PYFOCK_PROJECTION_CACHE_LOCK:
             previous = _PYFOCK_PROJECTION_CACHE.get(projection_key, [])
-    calculation = DFT(
-        molecule,
-        basis,
-        xc=method,
-        ncores=max(1, int(spec.processors)),
-    )
+    calculation = session.calculation(molecule, basis, method=method)
     calculation.conv_crit = 1.0e-7
     calculation.max_itr = 100
     density_guess = "core"
@@ -2395,11 +2634,8 @@ def _run_pyfock_scan_point(
     }
     if not previous and initial_guess in sto3g_guess_methods:
         guess_method = sto3g_guess_methods[initial_guess]
-        hf_molecule = Mol(atoms=pyfock_atoms, charge=int(spec.charge))
-        hf_basis = Basis(
-            hf_molecule,
-            {"all": Basis.load(mol=hf_molecule, basis_name="sto-3g")},
-        )
+        hf_molecule = session.molecule(point.coordinates_angstrom)
+        hf_basis = session.basis(hf_molecule, "sto-3g")
         if method.casefold() != guess_method.casefold():
             guess_scf = DFT(
                 hf_molecule,
@@ -2413,14 +2649,19 @@ def _run_pyfock_scan_point(
             guess_scf.max_itr = 100
             with open(os.devnull, "w", encoding="utf-8") as sink, redirect_stdout(sink):
                 _pre_energy, guess_density = guess_scf.scf()
-            calculation.dmat = project_density_between_bases(
-                guess_density,
-                hf_basis,
-                basis,
-                electron_count=float(molecule.nelectrons),
-            )
-            pre_scf_iterations = int(guess_scf.niter)
-            density_guess = f"{guess_method.casefold()}_sto3g_projected"
+            if projection_available:
+                calculation.dmat = project_density_between_bases(
+                    guess_density,
+                    hf_basis,
+                    basis,
+                    electron_count=float(molecule.nelectrons),
+                )
+                pre_scf_iterations = int(guess_scf.niter)
+                density_guess = f"{guess_method.casefold()}_sto3g_projected"
+            elif basis_name.casefold() == "sto-3g":
+                calculation.dmat = np.asarray(guess_density, dtype=float).copy()
+                pre_scf_iterations = int(guess_scf.niter)
+                density_guess = f"{guess_method.casefold()}_sto3g_same_basis_reuse"
     if previous:
         projected = [
             project_density_between_bases(
@@ -2465,7 +2706,7 @@ def _run_pyfock_scan_point(
     # LINK's protocol stream while preserving the calculation itself.
     with open(os.devnull, "w", encoding="utf-8") as sink, redirect_stdout(sink):
         energy, _density = calculation.scf()
-    if spec.reuse_density_projection:
+    if spec.reuse_density_projection and projection_available:
         with _PYFOCK_PROJECTION_CACHE_LOCK:
             history = _PYFOCK_PROJECTION_CACHE.setdefault(projection_key, [])
             history.append(

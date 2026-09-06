@@ -13,10 +13,11 @@ Python package names retain their stable `matrix_*` namespace so that the
 released implementation and its provenance remain unambiguous; no MATRIX
 runtime installation is required.
 
-Electronic-structure programs are optional backend providers.  Install the
-base package for coordinate construction and optimization, then install the
-optional backend dependencies required by the selected quantum-chemical
-program.  The backend executable itself remains an external installation.
+The installation includes resident tblite, PySCF, and PyFock calculators.
+They supply energies and gradients in the LINK process and therefore avoid an
+external-program launch at every geometry iteration. Other electronic-structure
+programs remain optional backend providers with separately configured
+executables.
 
 ## Architecture
 
@@ -52,9 +53,14 @@ the standalone source tree is intended to be versioned and tagged separately.
 ## Dependencies
 
 The base installation includes the internal runtime layers for ORACLE, SMITH,
-SONIC, and LINK, together with NumPy, SciPy, NetworkX, Pillow, Autograd, and
-Numba.  ASE and `qc-iodata` are optional dependencies for backend adapters.
-The executable quantum-chemical programs remain external and are not bundled.
+SONIC, and LINK, the resident tblite, PySCF, and PyFock calculators, and their
+Python dependencies. ASE and `qc-iodata` are optional dependencies for other
+backend adapters. Executable quantum-chemical programs remain external.
+
+The final optimization at level Li obtains its default initial Hessian at
+Li-1: HF/STO-3G for hybrid DFT, PBE0/def2-SVP for double-hybrid DFT or MP2, and
+MP2 with the final basis for coupled-cluster calculations. An explicit Hessian
+or an explicit request to disable the seed takes precedence.
 
 ## Installation
 

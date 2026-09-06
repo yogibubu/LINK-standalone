@@ -161,6 +161,9 @@ def initialization_request_from_dict(
     for key in ("extra_args", "oniom_high_atoms", "oniom_atom_types", "properties"):
         if key in backend_data:
             backend_data[key] = tuple(backend_data[key])
+    for key in ("topology_bonds",):
+        if key in backend_data:
+            backend_data[key] = tuple(backend_data[key])
     if backend_data.get("gaussian_connectivity_bonds") is not None:
         backend_data["gaussian_connectivity_bonds"] = tuple(
             tuple(item) for item in backend_data["gaussian_connectivity_bonds"]
@@ -220,6 +223,7 @@ def run_initialization_workflow(
     """Execute the frozen initialization chain without mutating the source."""
 
     from matrix_oracle import assess_initial_geometry_quality
+    from matrix_qm import default_initial_hessian_level
 
     source = Path(xyzin_path).expanduser().resolve()
     if not source.is_file():
@@ -250,6 +254,22 @@ def run_initialization_workflow(
         xtb_available=request.xtb_available,
         protocol=protocol,
     )
+    hessian_guess = default_initial_hessian_level(
+        request.final_backend.method or request.final_backend.route,
+        request.final_backend.basis,
+    )
+    if hessian_guess is not None:
+        prefix: tuple[dict[str, str], ...] = ()
+        if quality.requires_preoptimization:
+            first = dict(route[0])
+            if first["action"] == "optimize_and_hessian":
+                first["action"] = "optimize_only"
+            prefix = (first,)
+        route = (
+            *prefix,
+            {"provider": "LI-1", "action": "hessian_at_unchanged_geometry"},
+            {"provider": "FINAL", "action": "optimize_with_previous_hessian"},
+        )
     if quality.requires_preoptimization:
         first_provider = str(route[0]["provider"])
         provider_owner = str(
@@ -301,7 +321,11 @@ def run_initialization_workflow(
             previous_hessian_source = str(hessian_path)
             previous_hessian_is_qm_linear = provider not in {"UFF", "GFN-FF"}
             output_xyzin = input_xyzin
-        elif action in {"optimize_and_hessian", "optimize_with_previous_hessian"}:
+        elif action in {
+            "optimize_only",
+            "optimize_and_hessian",
+            "optimize_with_previous_hessian",
+        }:
             backend = _provider_backend(provider, request)
             engine_command, execution_backend = _provider_engine_command(
                 provider,
@@ -432,6 +456,9 @@ def run_initialization_workflow(
             "source": protocol.source,
         },
         "request": request.to_dict(),
+        "default_initial_hessian_level": (
+            None if hessian_guess is None else hessian_guess.to_dict()
+        ),
         "initial_geometry_quality": quality.to_dict(),
         "initial_geometry_quality_path": str(quality_path),
         "initial_xyzin": str(initial_xyzin),
@@ -507,6 +534,26 @@ def _provider_backend(
             charge=final.charge,
             multiplicity=final.multiplicity,
             executable=selected.executable,
+            timeout=request.timeout,
+            processors=final.processors,
+            memory_gb=final.memory_gb,
+            gradient_mode="analytic",
+        )
+    if provider == "LI-1":
+        from matrix_qm import default_initial_hessian_level
+
+        selected = default_initial_hessian_level(
+            final.method or final.route,
+            final.basis,
+        )
+        if selected is None:
+            raise RuntimeError("the final method has no canonical Li-1 Hessian level")
+        return QMScanBackend(
+            name="pyscf",
+            method=selected.method,
+            basis=selected.basis,
+            charge=final.charge,
+            multiplicity=final.multiplicity,
             timeout=request.timeout,
             processors=final.processors,
             memory_gb=final.memory_gb,
@@ -676,6 +723,21 @@ def _fresh_provider_hessian(
     if provider in {"GFN-FF", "GFN-xTB"}:
         selected = _architect_provider_descriptor(provider, request=request)
         route = str(selected["route"])
+    elif provider == "LI-1":
+        backend = _provider_backend(provider, request)
+        assert backend is not None
+        hessian, artifact = build_optimizer_hessian_seed(
+            xyzin_path,
+            model,
+            engine="pyscf",
+            run_dir=run_dir,
+            method=backend.method,
+            basis=backend.basis,
+            charge=backend.charge,
+            multiplicity=backend.multiplicity,
+            timeout=request.timeout,
+        )
+        return hessian, artifact, backend.name
     elif provider == "HF/STO-3G":
         backend = _provider_backend(provider, request)
         assert backend is not None

@@ -19,7 +19,7 @@ from .protocol_manifest import LINK_PROTOCOL_ID, LINK_PROTOCOL_VERSION
 
 CANONICAL_INITIALIZATION_SCHEMA = "matrix.link.canonical_initialization_protocol.v2"
 CANONICAL_INITIALIZATION_ID = "matrix-canonical-initialization-v2"
-CANONICAL_INITIALIZATION_VERSION = "2.3.11"
+CANONICAL_INITIALIZATION_VERSION = "2.5.0"
 
 
 @dataclass(frozen=True)
@@ -244,6 +244,14 @@ def validate_canonical_initialization_protocol(payload: Mapping[str, Any]) -> No
         raise RuntimeError("PL4 must use the L3 initial Hessian")
 
     hessian = payload.get("seed_hessian_contract", {})
+    if hessian.get("default_final_optimizer_guess") != {
+        "hybrid_DFT_Li": "HF/STO-3G_Li_minus_1",
+        "double_hybrid_DFT_or_MP2_Li": "PBE0/def2-SVP_Li_minus_1",
+        "coupled_cluster_Li": "MP2_with_final_basis_Li_minus_1",
+        "provider": "bundled_in_process_PySCF",
+        "override_policy": "explicit_user_Hessian_or_explicit_disable_only",
+    }:
+        raise RuntimeError("canonical Li-1 initial-Hessian policy changed")
     required_source_contract = {
         "canonical_internal_model": "Lindh_1995_ANC_plus_Swart_2006_special",
         "internal_model_fallback": (

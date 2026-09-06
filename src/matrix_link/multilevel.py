@@ -13,6 +13,7 @@ from .optimizer import (
     QMScanBackend,
     OptimizerResult,
     OptimizerSettings,
+    build_optimizer_hessian_seed,
     coordinate_model_from_xyzin,
     optimize_geometry,
     read_optimizer_hessian,
@@ -128,6 +129,26 @@ def optimize_from_smiles_multilevel(
         if previous_hessian is not None and level.use_previous_hessian:
             initial_hessian = read_optimizer_hessian(previous_hessian, expected_labels=model.labels)
             initial_hessian_source = f"previous-level {previous_hessian}"
+        elif index == 1 and level.use_previous_hessian:
+            from matrix_qm import default_initial_hessian_level
+
+            guess_level = default_initial_hessian_level(level.method or level.route, level.basis)
+            if guess_level is not None:
+                initial_hessian, artifact = build_optimizer_hessian_seed(
+                    input_xyzin,
+                    model,
+                    engine="pyscf",
+                    run_dir=level_dir / "initial_hessian_Li_minus_1",
+                    method=guess_level.method,
+                    basis=guess_level.basis,
+                    charge=0 if charge is None else int(charge),
+                    multiplicity=1 if multiplicity is None else int(multiplicity),
+                    timeout=level.timeout,
+                )
+                initial_hessian_source = (
+                    f"canonical {guess_level.level} {guess_level.method}/"
+                    f"{guess_level.basis} {artifact}"
+                )
         backend = None
         if level.backend:
             backend = QMScanBackend(

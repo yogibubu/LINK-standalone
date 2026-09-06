@@ -1,7 +1,7 @@
 {
   "schema": "matrix.link.canonical_initialization_protocol.v2",
   "protocol_id": "matrix-canonical-initialization-v2",
-  "manifest_version": "2.3.11",
+  "manifest_version": "2.5.0",
   "status": "approved_validation",
   "replaces_legacy_protocol": false,
   "canonical_ladder": {
@@ -146,6 +146,13 @@
   },
   "seed_hessian_contract": {
     "evaluation_geometry": "exact_geometry_handed_to_final_optimization",
+    "default_final_optimizer_guess": {
+      "hybrid_DFT_Li": "HF/STO-3G_Li_minus_1",
+      "double_hybrid_DFT_or_MP2_Li": "PBE0/def2-SVP_Li_minus_1",
+      "coupled_cluster_Li": "MP2_with_final_basis_Li_minus_1",
+      "provider": "bundled_in_process_PySCF",
+      "override_policy": "explicit_user_Hessian_or_explicit_disable_only"
+    },
     "canonical_internal_model": "Lindh_1995_ANC_plus_Swart_2006_special",
     "internal_model_fallback": "Fischer_Almloef_only_after_explicit_seed_audit_failure",
     "model_hessian_source_coordinates": "Lindh_cartesian_base_plus_SMITH_declared_special_interactions_on_pseudobond_source_independent_of_active_optimization_chart",
