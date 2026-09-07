@@ -164,6 +164,9 @@ class PointEvaluationResult:
     symmetry_projection_max_displacement_angstrom: float = 0.0
     symmetry_projection_rms_displacement_angstrom: float = 0.0
     execution: dict[str, object] = field(default_factory=dict)
+    # Resident calculators keep converged electronic state in memory.  LINK
+    # promotes it only after the corresponding geometry is accepted.
+    scf_state: object | None = field(default=None, repr=False, compare=False)
     schema: str = ORACLE_LINK_POINT_RESULT_SCHEMA
 
     def __post_init__(self) -> None:

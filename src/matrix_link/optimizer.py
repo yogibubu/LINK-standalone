@@ -1073,6 +1073,7 @@ class GeometryEvaluationService:
         self._optimizer_metric_cache: OrderedDict[bytes, np.ndarray] = OrderedDict()
         self._coordinate_differential_cache_limit = 8
         self._state_reference = None
+        self._state_anchor = None
         self._accepted_scf_restart_artifacts: list[Path] = []
         from matrix_apoc import APOCStateHistory
 
@@ -3709,6 +3710,7 @@ class GeometryEvaluationService:
         requested = int(self.backend.electronic_state)
         with self._lock:
             reference = self._state_reference
+            anchor = self._state_anchor
         if reference is None:
             try:
                 selected = next(item for item in candidates if item.state_id == requested)
@@ -3737,6 +3739,19 @@ class GeometryEvaluationService:
             ambiguous = False
         if selected.energy_hartree is None:
             raise RuntimeError("APOC-selected state has no total energy")
+        anchor_reference = selected if anchor is None else anchor
+        anchor_overlap = None
+        anchor_phase = None
+        anchor_status = "available"
+        try:
+            from matrix_apoc import fingerprint_overlap
+
+            anchor_overlap, anchor_phase = fingerprint_overlap(anchor_reference, selected)
+        except ValueError as exc:
+            # The anchor is an audit quantity, not an acceptance gate.  A
+            # backend representation change must remain visible without
+            # overriding an otherwise valid local continuity decision.
+            anchor_status = f"unavailable:{exc}"
         execution = dict(result.execution)
         execution.update(
             {
@@ -3748,6 +3763,11 @@ class GeometryEvaluationService:
                 "state_assignment_continuous": continuous,
                 "state_assignment_ambiguous": ambiguous,
                 "state_reference_id": (requested if reference is None else int(reference.state_id)),
+                "state_reference_policy": "previous_accepted_with_initial_anchor_audit",
+                "state_anchor_reference_id": int(anchor_reference.state_id),
+                "state_anchor_overlap": anchor_overlap,
+                "state_anchor_phase": anchor_phase,
+                "state_anchor_status": anchor_status,
             }
         )
         return replace(
@@ -3800,6 +3820,8 @@ class GeometryEvaluationService:
                 "an accepted LINK point cannot advance an ambiguous or discontinuous state"
             )
         with self._lock:
+            if self._state_anchor is None:
+                self._state_anchor = selected
             self._state_reference = selected
 
     def refine_accepted_electronic_accuracy(
