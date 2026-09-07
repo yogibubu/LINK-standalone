@@ -23,7 +23,7 @@
   "properties": {
     "schema": {"const": "matrix.link.canonical_initialization_protocol.v2"},
     "protocol_id": {"const": "matrix-canonical-initialization-v2"},
-    "manifest_version": {"const": "2.3.11"},
+    "manifest_version": {"const": "2.6.0"},
     "status": {"const": "approved_validation"},
     "replaces_legacy_protocol": {"const": false},
     "canonical_ladder": {

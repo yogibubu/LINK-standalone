@@ -19,7 +19,7 @@ from .protocol_manifest import LINK_PROTOCOL_ID, LINK_PROTOCOL_VERSION
 
 CANONICAL_INITIALIZATION_SCHEMA = "matrix.link.canonical_initialization_protocol.v2"
 CANONICAL_INITIALIZATION_ID = "matrix-canonical-initialization-v2"
-CANONICAL_INITIALIZATION_VERSION = "2.5.0"
+CANONICAL_INITIALIZATION_VERSION = "2.6.0"
 
 
 @dataclass(frozen=True)
@@ -131,7 +131,7 @@ def validate_canonical_initialization_protocol(payload: Mapping[str, Any]) -> No
         "protocol_id": LINK_PROTOCOL_ID,
         "manifest_version": LINK_PROTOCOL_VERSION,
         "settings_duplicated": False,
-        "required_observation": "GDIIS_first_eligible_at_optimizer_iteration_3",
+        "required_observation": "GDIIS_first_eligible_at_optimizer_iteration_2",
     }:
         raise RuntimeError("canonical initialization optimizer authority changed")
     if payload.get("owners") != {
@@ -245,13 +245,15 @@ def validate_canonical_initialization_protocol(payload: Mapping[str, Any]) -> No
 
     hessian = payload.get("seed_hessian_contract", {})
     if hessian.get("default_final_optimizer_guess") != {
-        "hybrid_DFT_Li": "HF/STO-3G_Li_minus_1",
-        "double_hybrid_DFT_or_MP2_Li": "PBE0/def2-SVP_Li_minus_1",
-        "coupled_cluster_Li": "MP2_with_final_basis_Li_minus_1",
-        "provider": "bundled_in_process_PySCF",
+        "all_ground_state_minima": "GFN2-xTB_at_accepted_geometry",
+        "provider": "bundled_in_process_tblite",
+        "geometry_preoptimization": (
+            "GFN2-xTB_Cartesian_geometry_seed_only_when_quality_requires_it"
+        ),
+        "sonic_construction": "after_optional_preoptimization",
         "override_policy": "explicit_user_Hessian_or_explicit_disable_only",
     }:
-        raise RuntimeError("canonical Li-1 initial-Hessian policy changed")
+        raise RuntimeError("canonical resident xTB initial-Hessian policy changed")
     required_source_contract = {
         "canonical_internal_model": "Lindh_1995_ANC_plus_Swart_2006_special",
         "internal_model_fallback": (
@@ -272,8 +274,10 @@ def validate_canonical_initialization_protocol(payload: Mapping[str, Any]) -> No
     }
     if any(hessian.get(key) != value for key, value in required_source_contract.items()):
         raise RuntimeError("canonical seed-Hessian source-coordinate contract changed")
-    if hessian.get("transform") != "linear_congruence_to_frozen_SONIC_without_B_prime":
-        raise RuntimeError("seed Hessian transformation must omit B-prime")
+    if hessian.get("transform") != (
+        "exact_cartesian_to_frozen_SONIC_with_same_level_gradient_B_prime"
+    ):
+        raise RuntimeError("QM seed Hessian transformation must include same-level B-prime")
     if hessian.get("final_physical_transform") != "include_B_prime":
         raise RuntimeError("final physical Hessian transformation must include B-prime")
     if hessian.get("soft_stiff_policy") != (

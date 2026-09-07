@@ -1,7 +1,7 @@
 {
   "schema": "matrix.link.canonical_initialization_protocol.v2",
   "protocol_id": "matrix-canonical-initialization-v2",
-  "manifest_version": "2.5.0",
+  "manifest_version": "2.6.0",
   "status": "approved_validation",
   "replaces_legacy_protocol": false,
   "canonical_ladder": {
@@ -10,9 +10,9 @@
   },
   "optimizer_contract": {
     "protocol_id": "link-sonic-optimizer-v2",
-    "manifest_version": "2.32.0",
+    "manifest_version": "2.34.0",
     "settings_duplicated": false,
-    "required_observation": "GDIIS_first_eligible_at_optimizer_iteration_3"
+    "required_observation": "GDIIS_first_eligible_at_optimizer_iteration_2"
   },
   "owners": {
     "geometry_quality_and_symmetry": "ORACLE",
@@ -147,10 +147,10 @@
   "seed_hessian_contract": {
     "evaluation_geometry": "exact_geometry_handed_to_final_optimization",
     "default_final_optimizer_guess": {
-      "hybrid_DFT_Li": "HF/STO-3G_Li_minus_1",
-      "double_hybrid_DFT_or_MP2_Li": "PBE0/def2-SVP_Li_minus_1",
-      "coupled_cluster_Li": "MP2_with_final_basis_Li_minus_1",
-      "provider": "bundled_in_process_PySCF",
+      "all_ground_state_minima": "GFN2-xTB_at_accepted_geometry",
+      "provider": "bundled_in_process_tblite",
+      "geometry_preoptimization": "GFN2-xTB_Cartesian_geometry_seed_only_when_quality_requires_it",
+      "sonic_construction": "after_optional_preoptimization",
       "override_policy": "explicit_user_Hessian_or_explicit_disable_only"
     },
     "canonical_internal_model": "Lindh_1995_ANC_plus_Swart_2006_special",
@@ -159,7 +159,7 @@
     "force_field_hessian_source_coordinates": "SMITH_pseudobonds_independent_of_active_optimization_chart",
     "qm_hessian_source_coordinates": "active_frozen_SONIC",
     "special_edge_policy": "any_ORACLE_SMITH_declared_special_edge_or_center_uses_declared_effective_order_independent_of_molecule_or_hapticity",
-    "transform": "linear_congruence_to_frozen_SONIC_without_B_prime",
+    "transform": "exact_cartesian_to_frozen_SONIC_with_same_level_gradient_B_prime",
     "final_physical_transform": "include_B_prime",
     "soft_stiff_policy": "diagnose_and_scale_but_never_delete_physical_cross_couplings",
     "checks": [
