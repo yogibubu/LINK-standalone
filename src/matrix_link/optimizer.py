@@ -1427,17 +1427,16 @@ class GeometryEvaluationService:
                 for index, components in self._sonic_periodic_gic_components.items()
                 if components
             }
-            for index, components in self._sonic_periodic_gic_components.items():
-                period = self._sonic_periodic_periods.get(index, 2.0 * np.pi)
-                for primitive_id, _coefficient in components:
-                    previous = self._sonic_primitive_phase_periods.get(primitive_id)
-                    if previous is not None and not np.isclose(
-                        previous, period, rtol=0.0, atol=1.0e-14
-                    ):
-                        raise RuntimeError(
-                            "one torsional primitive has inconsistent physical periodicities"
-                        )
-                    self._sonic_primitive_phase_periods[primitive_id] = period
+            # Primitive dihedrals always cross their analytic chart boundary on
+            # a 2*pi interval.  Physical periodicity belongs to the resulting
+            # SONIC coordinate and is applied after its primitive components
+            # have been continued.  Keeping these two operations separate is
+            # essential when one primitive contributes to collective
+            # coordinates with different physical periodicities.
+            self._sonic_primitive_phase_periods = {
+                primitive_id: 2.0 * np.pi
+                for primitive_id in self._sonic_periodic_primitive_ids
+            }
             from matrix_smith import evaluate_primitive_values
             from .periodic import gdv_principal_dihedral
 
@@ -3276,7 +3275,6 @@ class GeometryEvaluationService:
             for identifier, value in dict(primitive_values or {}).items()
         }
         primitive_periods = getattr(self, "_sonic_primitive_phase_periods", {})
-        corrected_indices: set[int] = set()
         components_by_gic = getattr(self, "_sonic_periodic_gic_components", {})
         if primitive_current and primitive_references and components_by_gic:
             for local_index, full_index in enumerate(indices):
@@ -3294,7 +3292,6 @@ class GeometryEvaluationService:
                         primitive_periods.get(primitive_id, 2.0 * np.pi),
                     )
                     result[local_index] += coefficient * (matched_value - raw_value)
-                    corrected_indices.add(full_index)
 
         periods = self._sonic_periodic_periods
         reference = (
@@ -3307,7 +3304,7 @@ class GeometryEvaluationService:
 
         for local_index, full_index in enumerate(indices):
             period = periods.get(full_index)
-            if period is None or full_index in corrected_indices:
+            if period is None:
                 continue
             result[local_index] = gdv_match_dihedral_phase(
                 result[local_index], reference[full_index], period
