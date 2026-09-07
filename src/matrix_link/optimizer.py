@@ -9231,37 +9231,56 @@ def _build_tblite_optimizer_hessian_seed(
     ncart = coordinates.size
     step_bohr = 1.0e-3
     step_angstrom = step_bohr / ANGSTROM_TO_BOHR
-    session = TbliteSession(
+    reference_session = TbliteSession(
         tuple(geometry.atoms),
         charge=charge,
         multiplicity=multiplicity,
         method=method or "GFN2-xTB",
     )
     started = time.perf_counter()
-    center = session.evaluate(coordinates)
+    center = reference_session.evaluate(coordinates)
     hessian = np.zeros((ncart, ncart), dtype=float)
     flat = coordinates.reshape(-1)
     effective_workers = min(max(1, int(parallel_workers)), max(1, ncart))
+
+    restart_lock = Lock()
+
+    def evaluate_from_center(evaluator: object, point: np.ndarray) -> np.ndarray:
+        # ``tblite.Result`` is both output and restart state.  Give every
+        # displaced point its own copy of the converged central state so the
+        # finite difference is independent of worker scheduling and of the
+        # order in which columns are evaluated.
+        with restart_lock:
+            restart_from = getattr(evaluator, "restart_from", None)
+            if callable(restart_from):
+                restart_from(reference_session)
+            else:
+                from tblite.interface import Result
+
+                evaluator._result = Result(reference_session._result)
+        return evaluator.evaluate(point).gradient_hartree_per_bohr
 
     def displaced_column(column: int, evaluator: object) -> tuple[int, np.ndarray]:
         plus = flat.copy()
         minus = flat.copy()
         plus[column] += step_angstrom
         minus[column] -= step_angstrom
-        plus_gradient = evaluator.evaluate(
-            plus.reshape(coordinates.shape)
-        ).gradient_hartree_per_bohr
-        minus_gradient = evaluator.evaluate(
-            minus.reshape(coordinates.shape)
-        ).gradient_hartree_per_bohr
+        plus_gradient = evaluate_from_center(evaluator, plus.reshape(coordinates.shape))
+        minus_gradient = evaluate_from_center(evaluator, minus.reshape(coordinates.shape))
         return column, (
             np.asarray(plus_gradient, dtype=float).reshape(-1)
             - np.asarray(minus_gradient, dtype=float).reshape(-1)
         ) / (2.0 * step_bohr)
 
     if effective_workers == 1:
-        columns = (displaced_column(column, session) for column in range(ncart))
-        calculator_sessions = 1
+        evaluator = TbliteSession(
+            tuple(geometry.atoms),
+            charge=charge,
+            multiplicity=multiplicity,
+            method=method or "GFN2-xTB",
+        )
+        columns = (displaced_column(column, evaluator) for column in range(ncart))
+        calculator_sessions = 2
     else:
         from threading import local
 
@@ -9296,6 +9315,43 @@ def _build_tblite_optimizer_hessian_seed(
             pool.shutdown(wait=True)
             calculator_sessions = 1 + session_count
     hessian = 0.5 * (hessian + hessian.T)
+    cartesian_gradient = np.asarray(
+        center.gradient_hartree_per_bohr, dtype=float
+    ).reshape(-1)
+    point_group = str(
+        getattr(getattr(model, "sonic_definition", None), "point_group", "C1")
+    ).strip() or "C1"
+    symmetry_operations: tuple[object, ...] = ()
+    if model.kind == "sonic" and point_group.upper() != "C1":
+        from matrix_smith import construct_gic_definition_from_xyzin
+
+        _definition, source_atoms, symmetry_operations = (
+            construct_gic_definition_from_xyzin(
+                Path(xyzin_path),
+                symmetry_group=point_group,
+                fragment_context=_frozen_smith_fragment_context(Path(xyzin_path)),
+                retain_candidate_primitives=False,
+            )
+        )
+        if tuple(source_atoms) != tuple(geometry.atoms):
+            raise RuntimeError(
+                "xTB Hessian symmetry operations do not match the frozen atom order"
+            )
+    unsymmetrized_hessian = hessian.copy()
+    if symmetry_operations:
+        hessian = _point_group_average_cartesian_hessian(
+            hessian,
+            operations=symmetry_operations,
+            natoms=len(geometry.atoms),
+        )
+        cartesian_gradient = _point_group_average_cartesian_gradient(
+            cartesian_gradient,
+            operations=symmetry_operations,
+            natoms=len(geometry.atoms),
+        )
+    molecular_symmetry_change = float(
+        np.max(np.abs(hessian - unsymmetrized_hessian), initial=0.0)
+    )
     elapsed = time.perf_counter() - started
     artifact = run_dir / "tblite_cartesian_hessian.json"
     artifact.write_text(
@@ -9311,11 +9367,13 @@ def _build_tblite_optimizer_hessian_seed(
                 "process_launches": 0,
                 "parallel_workers": effective_workers,
                 "calculator_sessions": calculator_sessions,
+                "point_group": point_group,
+                "symmetry_operation_count": max(1, len(symmetry_operations)),
+                "molecular_symmetry_projection": bool(symmetry_operations),
+                "molecular_symmetry_max_abs_change": molecular_symmetry_change,
                 "wall_time_seconds": elapsed,
                 "coordinates_angstrom": coordinates.tolist(),
-                "gradient_hartree_per_bohr": np.asarray(
-                    center.gradient_hartree_per_bohr, dtype=float
-                ).reshape(-1).tolist(),
+                "gradient_hartree_per_bohr": cartesian_gradient.tolist(),
                 "hessian": hessian.tolist(),
             },
             indent=2,
@@ -9335,9 +9393,7 @@ def _build_tblite_optimizer_hessian_seed(
         else optimizer_hessian_from_cartesian(
             hessian,
             model,
-            cartesian_gradient_hartree_per_bohr=np.asarray(
-                center.gradient_hartree_per_bohr, dtype=float
-            ).reshape(-1),
+            cartesian_gradient_hartree_per_bohr=cartesian_gradient,
             coordinates_angstrom=coordinates,
         )
     )
@@ -10405,6 +10461,34 @@ def _point_group_average_cartesian_hessian(
         transformed.append(cartesian.T @ matrix @ cartesian)
     averaged = np.mean(np.stack(transformed), axis=0)
     return 0.5 * (averaged + averaged.T)
+
+
+def _point_group_average_cartesian_gradient(
+    gradient: np.ndarray,
+    *,
+    operations: tuple[object, ...],
+    natoms: int,
+) -> np.ndarray:
+    """Project a Cartesian covector onto the frozen totally symmetric sector."""
+
+    vector = np.asarray(gradient, dtype=float).reshape(-1)
+    if vector.size != 3 * natoms:
+        raise ValueError("Cartesian gradient size does not match the molecular atom count")
+    if len(operations) <= 1:
+        return vector.copy()
+    transformed: list[np.ndarray] = []
+    for operation in operations:
+        rotation = np.asarray(getattr(operation, "rotation"), dtype=float)
+        permutation = tuple(int(item) for item in getattr(operation, "permutation"))
+        cartesian = np.zeros((3 * natoms, 3 * natoms), dtype=float)
+        for source_index, target_atom in enumerate(permutation):
+            target_index = target_atom - 1
+            cartesian[
+                3 * source_index : 3 * source_index + 3,
+                3 * target_index : 3 * target_index + 3,
+            ] = rotation
+        transformed.append(cartesian.T @ vector)
+    return np.mean(np.stack(transformed), axis=0)
 
 
 def _fischer_almloef_hessian(
