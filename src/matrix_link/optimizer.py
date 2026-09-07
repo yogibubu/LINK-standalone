@@ -9220,6 +9220,7 @@ def _build_tblite_optimizer_hessian_seed(
     charge: int,
     multiplicity: int,
     hessian_kind: str = "qm",
+    parallel_workers: int = 1,
 ) -> tuple[np.ndarray, Path]:
     """Build a GFN-xTB Hessian from a persistent in-process tblite calculator."""
 
@@ -9240,19 +9241,60 @@ def _build_tblite_optimizer_hessian_seed(
     center = session.evaluate(coordinates)
     hessian = np.zeros((ncart, ncart), dtype=float)
     flat = coordinates.reshape(-1)
-    for column in range(ncart):
+    effective_workers = min(max(1, int(parallel_workers)), max(1, ncart))
+
+    def displaced_column(column: int, evaluator: object) -> tuple[int, np.ndarray]:
         plus = flat.copy()
         minus = flat.copy()
         plus[column] += step_angstrom
         minus[column] -= step_angstrom
-        plus_gradient = session.evaluate(plus.reshape(coordinates.shape)).gradient_hartree_per_bohr
-        minus_gradient = session.evaluate(
+        plus_gradient = evaluator.evaluate(
+            plus.reshape(coordinates.shape)
+        ).gradient_hartree_per_bohr
+        minus_gradient = evaluator.evaluate(
             minus.reshape(coordinates.shape)
         ).gradient_hartree_per_bohr
-        hessian[:, column] = (
+        return column, (
             np.asarray(plus_gradient, dtype=float).reshape(-1)
             - np.asarray(minus_gradient, dtype=float).reshape(-1)
         ) / (2.0 * step_bohr)
+
+    if effective_workers == 1:
+        columns = (displaced_column(column, session) for column in range(ncart))
+        calculator_sessions = 1
+    else:
+        from threading import local
+
+        worker_state = local()
+        session_count = 0
+        session_count_lock = Lock()
+
+        def parallel_column(column: int) -> tuple[int, np.ndarray]:
+            nonlocal session_count
+            evaluator = getattr(worker_state, "tblite_session", None)
+            if evaluator is None:
+                evaluator = TbliteSession(
+                    tuple(geometry.atoms),
+                    charge=charge,
+                    multiplicity=multiplicity,
+                    method=method or "GFN2-xTB",
+                )
+                worker_state.tblite_session = evaluator
+                with session_count_lock:
+                    session_count += 1
+            return displaced_column(column, evaluator)
+
+        pool = ThreadPoolExecutor(max_workers=effective_workers)
+        columns = pool.map(parallel_column, range(ncart))
+        calculator_sessions = None
+
+    try:
+        for column, values in columns:
+            hessian[:, column] = values
+    finally:
+        if effective_workers > 1:
+            pool.shutdown(wait=True)
+            calculator_sessions = 1 + session_count
     hessian = 0.5 * (hessian + hessian.T)
     elapsed = time.perf_counter() - started
     artifact = run_dir / "tblite_cartesian_hessian.json"
@@ -9267,6 +9309,8 @@ def _build_tblite_optimizer_hessian_seed(
                 "finite_difference_step_bohr": step_bohr,
                 "gradient_evaluations": 2 * ncart + 1,
                 "process_launches": 0,
+                "parallel_workers": effective_workers,
+                "calculator_sessions": calculator_sessions,
                 "wall_time_seconds": elapsed,
                 "coordinates_angstrom": coordinates.tolist(),
                 "gradient_hartree_per_bohr": np.asarray(
@@ -9316,6 +9360,7 @@ def build_optimizer_hessian_seed(
     engine_command: str = "",
     hessian_path: Path | str | None = None,
     hessian_kind: str = "qm",
+    parallel_workers: int = 1,
 ) -> tuple[np.ndarray, Path]:
     """Build a low-level Hessian seed, then project it into optimizer coordinates.
 
@@ -9387,6 +9432,7 @@ def build_optimizer_hessian_seed(
             charge=charge,
             multiplicity=multiplicity,
             hessian_kind=normalized_kind,
+            parallel_workers=parallel_workers,
         )
     if name == "pyscf":
         from matrix_pyscf import pyscf_cartesian_hessian
