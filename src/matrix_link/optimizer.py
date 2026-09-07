@@ -9,6 +9,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
@@ -55,13 +56,16 @@ from .optimizer_convergence import (
     convergence_force_satisfied as _convergence_force_satisfied,
     convergence_gradient as _convergence_gradient,
     gaussian_like_convergence as _gaussian_like_convergence,
+    gaussian_minimum_prospective_convergence as _gaussian_minimum_prospective_convergence,
     gdv_transition_state_prospective_convergence as _gdv_transition_state_prospective_convergence,
 )
 from .optimizer_hessian_updates import (
+    bfgs_bofill_update as _bfgs_bofill_update,
     bfgs_update as _bfgs_update,
     bofill_update as _bofill_update,
     hessian_is_usable as _hessian_is_usable,
     optimizer_hessian_index as _optimizer_hessian_index,
+    sella_ts_bfgs_update as _sella_ts_bfgs_update,
     sr1_update as _sr1_update,
     stored_hessian_is_numerically_usable as _stored_hessian_is_numerically_usable,
 )
@@ -93,7 +97,9 @@ GDV_REDQ2X_HARD_FAILURE_RETRY_FACTORS = tuple(0.5**attempt for attempt in range(
 GDV_LENGTH_COORDINATE_FUNCTIONS = frozenset(
     {"R", "H", "FC_DIST", "FCA_DIST", "FTRANS", "CENTER_ATOM_DIST"}
 )
-GDV_ANGULAR_COORDINATE_FUNCTIONS = frozenset({"A", "L", "D", "U", "IMPD", "RPCB", "RPCK", "FROT"})
+GDV_ANGULAR_COORDINATE_FUNCTIONS = frozenset(
+    {"A", "L", "D", "U", "IMPD", "RPCB", "RPCK", "FROT", "DIMENSIONLESS"}
+)
 GDV_DIHEDRAL_COORDINATE_FUNCTIONS = frozenset({"D", "IMPD", "RPCK"})
 INTERFRAGMENT_COORDINATE_FAMILIES = frozenset(
     {
@@ -173,6 +179,8 @@ class OptimizerSettings:
     final_hessian_rescale_min: float = 0.1
     final_hessian_rescale_max: float = 10.0
     adaptive_fd_mode: bool = True
+    adaptive_electronic_accuracy: bool = False
+    gaussian_first_point_relaxed_accuracy: bool = False
     fd_two_sided_switch_force: float = 7.0e-4
     fd_totally_symmetric_only: bool = False
     fd_initial_class_threshold_fraction: float = 0.10
@@ -199,9 +207,9 @@ class OptimizerSettings:
     bfgs_damping: bool = True
     min_hessian_eigenvalue: float = 1.0e-4
     max_hessian_condition: float = 1.0e8
-    # Retained as a compatibility field; the frozen protocol forbids
-    # in-cycle geometric backtracking and therefore requires zero.
-    line_search_reductions: int = 0
+    # Safeguarded geometric backtracking is confined to the first optimization
+    # step.  Three reductions test scales 1, 1/2, 1/4 and 1/8.
+    line_search_reductions: int = 3
     energy_increase_tolerance: float | None = None
     hessian_update: str = "auto"
     initial_hessian_model: str = "lindh_swart_special"
@@ -209,7 +217,7 @@ class OptimizerSettings:
     coordinate_drift_warning: float = 0.25
     min_interatomic_distance: float = 0.35
     gdiis_history: int = 6
-    gdiis_start: int = 3
+    gdiis_start: int = 2
     gdiis_max_condition: float = 5.0e3
     gdiis_max_coefficient: float = 2.0
     hessian_bad_ratio_limit: int = 2
@@ -222,8 +230,6 @@ class OptimizerSettings:
     coordinate_schedule: str = "joint"
     coordinate_phase_max_steps: int = 8
     coordinate_phase_gradient_factor: float = 3.0
-    far_from_minimum_force_factor: float = 10.0
-    far_from_minimum_displacement_factor: float = 2.0
     fixed_atoms: tuple[int, ...] = ()
     freeze_inactive_sonic: bool = True
     backtransform_continuation_step: float = 0.12
@@ -281,8 +287,6 @@ class OptimizerSettings:
             "fragment_rotation_curvature",
             "fragment_rotation_rebase_threshold",
             "coordinate_phase_gradient_factor",
-            "far_from_minimum_force_factor",
-            "far_from_minimum_displacement_factor",
             "backtransform_continuation_step",
             "geodesic_jacobian_displacement",
             "transition_mode_overlap_threshold",
@@ -472,20 +476,16 @@ class OptimizerSettings:
             raise ValueError("fd_parallel_workers must be positive")
         if self.coordinate_parallel_workers <= 0:
             raise ValueError("coordinate_parallel_workers must be positive")
-        if self.line_search_reductions != 0:
-            raise ValueError("the frozen LINK protocol forbids in-cycle geometric backtracking")
-        if self.gdiis_history < 3 or self.gdiis_start < 3:
-            raise ValueError("GDIIS history and start must be at least three")
+        if self.line_search_reductions < 0:
+            raise ValueError("line_search_reductions must be non-negative")
+        if self.gdiis_history < 2 or self.gdiis_start < 2:
+            raise ValueError("GDIIS history and start must be at least two")
         if self.gdiis_max_condition <= 1.0 or self.gdiis_max_coefficient <= 0.0:
             raise ValueError("invalid GDIIS safeguards")
         if self.hessian_bad_ratio_limit <= 0:
             raise ValueError("hessian_bad_ratio_limit must be positive")
         if self.coordinate_phase_max_steps <= 0 or self.coordinate_phase_gradient_factor <= 0.0:
             raise ValueError("invalid coordinate phase controls")
-        if self.far_from_minimum_force_factor <= 1.0:
-            raise ValueError("far-from-minimum force factor must exceed one")
-        if self.far_from_minimum_displacement_factor <= 1.0:
-            raise ValueError("far-from-minimum displacement factor must exceed one")
         if self.backtransform_continuation_step <= 0.0 or self.backtransform_max_substeps <= 0:
             raise ValueError("invalid hybrid back-transform continuation controls")
         if self.backtransform_method not in {"hybrid", "geodesic"}:
@@ -525,8 +525,13 @@ class OptimizerSettings:
             raise ValueError("min_hessian_eigenvalue must be positive")
         if self.max_hessian_condition <= 1.0:
             raise ValueError("max_hessian_condition must be greater than one")
-        if self.hessian_update not in {"auto", "bfgs", "sr1", "bofill"}:
-            raise ValueError("hessian_update must be 'auto', 'bfgs', 'sr1' or 'bofill'")
+        if self.hessian_update not in {
+            "auto", "bfgs", "sr1", "bofill", "bfgs_bofill", "sella_ts_bfgs"
+        }:
+            raise ValueError(
+                "hessian_update must be 'auto', 'bfgs', 'sr1', 'bofill', "
+                "'bfgs_bofill' or 'sella_ts_bfgs'"
+            )
         if self.initial_hessian_model not in {
             "auto",
             "lindh_swart_special",
@@ -901,7 +906,10 @@ class EvaluationCache:
         requested_properties: Sequence[str] = (),
     ) -> OptimizerEvaluation | None:
         vector = np.asarray(q, dtype=float).reshape(-1)
-        for record in self.records:
+        # Several electronic-accuracy tiers may evaluate the same geometry.
+        # The most recent record is the most accurate one because tier changes
+        # are monotonic, so it must shadow its lower-accuracy predecessors.
+        for record in reversed(self.records):
             if record.chart_epoch != self.chart_epoch or np.asarray(record.q).size != vector.size:
                 continue
             delta = vector - np.asarray(record.q, dtype=float).reshape(-1)
@@ -1065,6 +1073,10 @@ class GeometryEvaluationService:
         self._optimizer_metric_cache: OrderedDict[bytes, np.ndarray] = OrderedDict()
         self._coordinate_differential_cache_limit = 8
         self._state_reference = None
+        self._accepted_scf_restart_artifacts: list[Path] = []
+        from matrix_apoc import APOCStateHistory
+
+        self._apoc_state_history = APOCStateHistory(maximum_history=4)
         self._tblite_session = None
         self._pyscf_session = None
         self._pyfock_session = None
@@ -1087,6 +1099,11 @@ class GeometryEvaluationService:
         ):
             from matrix_pyscf import PySCFResidentCalculator
 
+            accelerator = (
+                str(self.backend.resolution.get("accelerator", "density_fitting"))
+                if isinstance(self.backend.resolution, Mapping)
+                else "density_fitting"
+            )
             self._pyscf_session = PySCFResidentCalculator(
                 self.atoms,
                 self.reference_coordinates,
@@ -1095,20 +1112,25 @@ class GeometryEvaluationService:
                 basis=self.backend.basis or "sto-3g",
                 charge=self.backend.charge,
                 multiplicity=self.backend.multiplicity,
-                density_fitting=True,
+                density_fitting=accelerator.strip().casefold() == "density_fitting",
                 processors=self.backend.processors,
             )
         if self.backend is not None and _normalized_backend_name(self.backend.name) == "pyfock":
-            from .pyfock_resident import PyFockResidentSession
+            try:
+                from .pyfock_resident import PyFockResidentSession
 
-            self._pyfock_session = PyFockResidentSession(
-                self.atoms,
-                self.reference_coordinates,
-                basis_name=self.backend.basis or "sto-3g",
-                method=self.backend.method or self.backend.route or "HF",
-                charge=self.backend.charge,
-                processors=self.backend.processors,
-            )
+                self._pyfock_session = PyFockResidentSession(
+                    self.atoms,
+                    self.reference_coordinates,
+                    basis_name=self.backend.basis or "sto-3g",
+                    method=self.backend.method or self.backend.route or "HF",
+                    charge=self.backend.charge,
+                    processors=self.backend.processors,
+                )
+            except RuntimeError:
+                # Preserve the previous lazy error at the first evaluation on
+                # hosts where the optional PyFock runtime is unavailable.
+                self._pyfock_session = None
         if self.backend is not None and _normalized_backend_name(self.backend.name) == "openmm":
             from .openmm_resident import OpenMMResidentSession
 
@@ -1122,6 +1144,47 @@ class GeometryEvaluationService:
                 system_xml=self.backend.force_field,
                 platform=self.backend.device,
             )
+        self._initial_scf_density_seed_used = False
+        backend_name = (
+            "" if self.backend is None else _normalized_backend_name(self.backend.name)
+        )
+        self._adaptive_electronic_accuracy = bool(
+            self.settings.adaptive_electronic_accuracy
+            and backend_name in {"gaussian", "gdv"}
+            and self.settings.prefer_analytic_gradient
+        )
+        if self.settings.adaptive_electronic_accuracy and not self._adaptive_electronic_accuracy:
+            raise ValueError(
+                "adaptive electronic accuracy currently requires an analytic Gaussian/GDV backend"
+            )
+        self._gaussian_first_point_relaxed_accuracy = bool(
+            self.settings.gaussian_first_point_relaxed_accuracy
+            and backend_name in {"gaussian", "gdv"}
+            and self.settings.prefer_analytic_gradient
+        )
+        if (
+            self.settings.gaussian_first_point_relaxed_accuracy
+            and not self._gaussian_first_point_relaxed_accuracy
+        ):
+            raise ValueError(
+                "first-point relaxed electronic accuracy requires an analytic "
+                "Gaussian/GDV backend"
+            )
+        if (
+            self._adaptive_electronic_accuracy
+            and self._gaussian_first_point_relaxed_accuracy
+        ):
+            raise ValueError(
+                "adaptive and deterministic first-point Gaussian accuracy are "
+                "mutually exclusive"
+            )
+        self._electronic_accuracy_tier = (
+            "coarse" if self._adaptive_electronic_accuracy else "protocol"
+        )
+        if self.backend is not None and self.backend.restart_artifact is not None:
+            restart = Path(self.backend.restart_artifact).expanduser().resolve()
+            if restart.is_file():
+                self._accepted_scf_restart_artifacts.append(restart)
         self._cv_atomic_numbers: tuple[int, ...] = ()
         self._cv_bonded_pairs: tuple[tuple[int, int], ...] = ()
         self._fd_initial_max_gradient: float | None = None
@@ -1181,6 +1244,7 @@ class GeometryEvaluationService:
         self._sonic_phase_reference_values = None
         self._sonic_periodic_periods: dict[int, float] = {}
         self._sonic_periodic_primitive_ids: tuple[str, ...] = ()
+        self._sonic_primitive_phase_periods: dict[str, float] = {}
         self._sonic_periodic_gic_components: dict[int, tuple[tuple[str, float], ...]] = {}
         self._sonic_primitive_phase_reference_values: dict[str, float] = {}
         self._sonic_rotation_atlas = None
@@ -1332,7 +1396,9 @@ class GeometryEvaluationService:
                 self._sonic_coordinate_indices = tuple(range(len(selected_gics)))
             gic_index = {str(gic.identifier): index for index, gic in enumerate(definition.gics)}
             self._sonic_periodic_periods = {
-                gic_index[str(estimate.coordinate_identifier)]: 2.0 * np.pi
+                gic_index[str(estimate.coordinate_identifier)]: (
+                    2.0 * np.pi / max(float(estimate.periodicity), 1.0)
+                )
                 for estimate in definition.periodic_coordinate_estimates
                 if str(estimate.coordinate_identifier) in gic_index
                 and str(estimate.coordinate_domain).strip().upper() == "PERIODIC_2PI"
@@ -1361,6 +1427,17 @@ class GeometryEvaluationService:
                 for index, components in self._sonic_periodic_gic_components.items()
                 if components
             }
+            for index, components in self._sonic_periodic_gic_components.items():
+                period = self._sonic_periodic_periods.get(index, 2.0 * np.pi)
+                for primitive_id, _coefficient in components:
+                    previous = self._sonic_primitive_phase_periods.get(primitive_id)
+                    if previous is not None and not np.isclose(
+                        previous, period, rtol=0.0, atol=1.0e-14
+                    ):
+                        raise RuntimeError(
+                            "one torsional primitive has inconsistent physical periodicities"
+                        )
+                    self._sonic_primitive_phase_periods[primitive_id] = period
             from matrix_smith import evaluate_primitive_values
             from .periodic import gdv_principal_dihedral
 
@@ -1370,7 +1447,10 @@ class GeometryEvaluationService:
                 coordinates_angstrom=reference_coordinates,
             )
             self._sonic_primitive_phase_reference_values = {
-                primitive_id: gdv_principal_dihedral(value)
+                primitive_id: gdv_principal_dihedral(
+                    value,
+                    self._sonic_primitive_phase_periods.get(primitive_id, 2.0 * np.pi),
+                )
                 for primitive_id, value in reference_primitive_values.items()
             }
             self._sonic_full_reference_values = evaluate_gic_values(
@@ -3195,6 +3275,7 @@ class GeometryEvaluationService:
             str(identifier): float(value)
             for identifier, value in dict(primitive_values or {}).items()
         }
+        primitive_periods = getattr(self, "_sonic_primitive_phase_periods", {})
         corrected_indices: set[int] = set()
         components_by_gic = getattr(self, "_sonic_periodic_gic_components", {})
         if primitive_current and primitive_references and components_by_gic:
@@ -3208,7 +3289,9 @@ class GeometryEvaluationService:
                         continue
                     raw_value = primitive_current[primitive_id]
                     matched_value = gdv_match_dihedral_phase(
-                        raw_value, primitive_references[primitive_id]
+                        raw_value,
+                        primitive_references[primitive_id],
+                        primitive_periods.get(primitive_id, 2.0 * np.pi),
                     )
                     result[local_index] += coefficient * (matched_value - raw_value)
                     corrected_indices.add(full_index)
@@ -3226,10 +3309,8 @@ class GeometryEvaluationService:
             period = periods.get(full_index)
             if period is None or full_index in corrected_indices:
                 continue
-            if not np.isclose(period, 2.0 * np.pi, rtol=0.0, atol=1.0e-14):
-                raise RuntimeError("GDV SONIC periodic coordinates require a 2-pi domain")
             result[local_index] = gdv_match_dihedral_phase(
-                result[local_index], reference[full_index]
+                result[local_index], reference[full_index], period
             )
         return result
 
@@ -3262,9 +3343,12 @@ class GeometryEvaluationService:
         from .periodic import gdv_match_dihedral_phase
 
         primitive_references = getattr(self, "_sonic_primitive_phase_reference_values", {})
+        primitive_periods = getattr(self, "_sonic_primitive_phase_periods", {})
         next_primitive_references = {
             primitive_id: gdv_match_dihedral_phase(
-                raw_primitive_values[primitive_id], previous_value
+                raw_primitive_values[primitive_id],
+                previous_value,
+                primitive_periods.get(primitive_id, 2.0 * np.pi),
             )
             for primitive_id, previous_value in primitive_references.items()
         }
@@ -3676,7 +3760,26 @@ class GeometryEvaluationService:
         )
 
     def accept_electronic_state(self, evaluation: OptimizerEvaluation) -> None:
-        """Advance the APOC reference only after LINK accepts the geometry."""
+        """Advance electronic and SCF references only after LINK accepts a geometry."""
+
+        state = evaluation.result.scf_state
+        if state is not None:
+            with self._lock:
+                self._apoc_state_history.record(state)
+        if self.backend is not None and self.backend.reuse_density_projection:
+            artifact = evaluation.result.execution.get("restart_artifact")
+            if artifact is not None:
+                restart = Path(str(artifact)).expanduser().resolve()
+                if not restart.is_file():
+                    raise FileNotFoundError(
+                        f"accepted LINK point restart artifact not found: {restart}"
+                    )
+                with self._lock:
+                    if not self._accepted_scf_restart_artifacts or (
+                        self._accepted_scf_restart_artifacts[-1] != restart
+                    ):
+                        self._accepted_scf_restart_artifacts.append(restart)
+                        del self._accepted_scf_restart_artifacts[:-4]
 
         if self.backend is None or int(self.backend.electronic_state) <= 0:
             return
@@ -3702,12 +3805,119 @@ class GeometryEvaluationService:
         with self._lock:
             self._state_reference = selected
 
+    def refine_accepted_electronic_accuracy(
+        self,
+        evaluation: OptimizerEvaluation,
+        *,
+        tag: str,
+    ) -> tuple[OptimizerEvaluation, bool]:
+        """Promote an accepted point monotonically and reevaluate it in place."""
+
+        if not getattr(self, "_adaptive_electronic_accuracy", False):
+            return evaluation, False
+        promoted = False
+        current = evaluation
+        tier_order = {"coarse": 0, "intermediate": 1, "final": 2}
+        while True:
+            gradient = current.result.gradient_hartree_per_bohr
+            if gradient is None:
+                raise RuntimeError(
+                    "adaptive electronic accuracy requires an analytic Cartesian gradient"
+                )
+            max_gradient = self._electronic_accuracy_max_force(
+                gradient,
+                current.coordinates_angstrom,
+            )
+            final_threshold = 3.0 * float(self.settings.max_force_tolerance)
+            intermediate_threshold = 10.0 * float(self.settings.max_force_tolerance)
+            desired = (
+                "final"
+                if max_gradient <= final_threshold
+                else "intermediate"
+                if max_gradient <= intermediate_threshold
+                else "coarse"
+            )
+            if tier_order[desired] <= tier_order[self._electronic_accuracy_tier]:
+                return current, promoted
+            # The lower-tier point is accepted on a self-consistent surface and
+            # becomes the electronic seed for its same-geometry refinement.
+            self.accept_electronic_state(current)
+            self._electronic_accuracy_tier = desired
+            current = self.evaluate(
+                current.q,
+                tag=f"{tag}-{desired}",
+                use_cache=False,
+                persist_cache=True,
+                requested_properties=("energy", "gradient"),
+                realized_coordinates_angstrom=current.coordinates_angstrom,
+            )
+            promoted = True
+
+    def initialize_electronic_accuracy_tier(
+        self,
+        lower_rung_cartesian_gradient_hartree_per_bohr: np.ndarray | None,
+    ) -> None:
+        """Select the first tier from an already available lower-rung force."""
+
+        if (
+            not getattr(self, "_adaptive_electronic_accuracy", False)
+            or lower_rung_cartesian_gradient_hartree_per_bohr is None
+        ):
+            return
+        gradient = np.asarray(
+            lower_rung_cartesian_gradient_hartree_per_bohr,
+            dtype=float,
+        ).reshape(-1)
+        if not np.all(np.isfinite(gradient)):
+            raise ValueError("initial electronic-accuracy gradient contains non-finite values")
+        max_atomic_force = self._electronic_accuracy_max_force(
+            gradient,
+            self.reference_coordinates,
+        )
+        final_threshold = 3.0 * float(self.settings.max_force_tolerance)
+        intermediate_threshold = 10.0 * float(self.settings.max_force_tolerance)
+        self._electronic_accuracy_tier = (
+            "final"
+            if max_atomic_force <= final_threshold
+            else "intermediate"
+            if max_atomic_force <= intermediate_threshold
+            else "coarse"
+        )
+
+    def _electronic_accuracy_max_force(
+        self,
+        cartesian_gradient_hartree_per_bohr: np.ndarray,
+        coordinates_angstrom: np.ndarray,
+    ) -> float:
+        """Measure force in the same active tangent space used for convergence."""
+
+        gradient = np.asarray(
+            cartesian_gradient_hartree_per_bohr,
+            dtype=float,
+        ).reshape(-1)
+        if (
+            bool(getattr(self.settings, "freeze_inactive_sonic", False))
+            and getattr(self.coordinate_model, "kind", "") in {"sonic", "typed_onic"}
+        ):
+            directions = self.coordinate_directions(coordinates_angstrom).T
+            tangent_projector = directions @ np.linalg.pinv(directions, rcond=1.0e-8)
+            gradient = tangent_projector @ gradient
+        return float(np.max(np.linalg.norm(gradient.reshape(-1, 3), axis=1)))
+
     def supports_resident_potential_batch(self) -> bool:
         return bool(
             self.backend is not None
             and _normalized_backend_name(self.backend.name) == "zaff"
             and self.backend.force_field is not None
             and not self.settings.include_cv_exponential_field
+        )
+
+    def electronic_accuracy_is_final(self) -> bool:
+        """Return whether the current Gaussian tier permits convergence."""
+
+        return bool(
+            not getattr(self, "_adaptive_electronic_accuracy", False)
+            or self._electronic_accuracy_tier == "final"
         )
 
     def evaluate_resident_potential_batch(
@@ -3921,6 +4131,40 @@ class GeometryEvaluationService:
     ) -> PointEvaluationResult:
         backend = self.backend
         assert backend is not None
+        if getattr(self, "_gaussian_first_point_relaxed_accuracy", False):
+            backend = replace(
+                backend,
+                gaussian_accuracy_tier=("initial" if point.index == 0 else "final"),
+            )
+        elif getattr(self, "_adaptive_electronic_accuracy", False):
+            backend = replace(
+                backend,
+                gaussian_accuracy_tier=self._electronic_accuracy_tier,
+            )
+        if (
+            (backend.gaussian_native_checkpoint_restart or backend.reuse_density_projection or backend.initial_scf_density_artifact is not None)
+            and _normalized_backend_name(backend.name) in {"gaussian", "gdv"}
+        ):
+            with self._lock:
+                accepted_history = tuple(self._accepted_scf_restart_artifacts[-4:])
+            use_initial_density_seed = (
+                not accepted_history
+                and not self._initial_scf_density_seed_used
+                and backend.initial_scf_density_artifact is not None
+            )
+            backend = replace(
+                backend,
+                restart_history_artifacts=accepted_history,
+                initial_scf_density_artifact=(
+                    backend.initial_scf_density_artifact
+                    if use_initial_density_seed
+                    else None
+                ),
+            )
+            if use_initial_density_seed:
+                # Keep a lower-rung density seed separate from accepted
+                # same-level history: the high-level Fock must be rebuilt.
+                self._initial_scf_density_seed_used = True
         if restart_artifact is not None:
             backend = replace(
                 backend,
@@ -4018,11 +4262,20 @@ class GeometryEvaluationService:
         backend = self.backend if backend_override is None else backend_override
         if backend is not None and requested_properties:
             backend = replace(backend, properties=tuple(requested_properties))
+        with self._lock:
+            resident_state_backend = self._pyscf_session is not None or self._pyfock_session is not None
+            scf_state_history = (
+                self._apoc_state_history.snapshot()
+                if backend is not None
+                and (backend.reuse_density_projection or resident_state_backend)
+                else ()
+            )
         results = run_qm_scan_points(
             self.xyzin_path,
             (point,),
             backend,
             run_dir=point_run_dir,
+            scf_state_history=scf_state_history,
             tblite_session=self._tblite_session,
             pyscf_session=self._pyscf_session,
             pyfock_session=self._pyfock_session,
@@ -4044,6 +4297,7 @@ def coordinate_model_from_xyzin(
     pes_exploration: bool = False,
     retained_group: str = "C1",
     sonic_definition: object | None = None,
+    allow_endpoint_connectivity_candidate: bool = False,
 ) -> OptimizerCoordinateModel:
     geometry = read_xyzin_geometry(Path(xyzin_path))
     ncart = int(np.asarray(geometry.coordinates_angstrom).size)
@@ -4083,6 +4337,9 @@ def coordinate_model_from_xyzin(
                 Path(xyzin_path),
                 definition=persisted,
                 orientation="SONIC",
+                allow_endpoint_connectivity_candidate=(
+                    allow_endpoint_connectivity_candidate
+                ),
             )
         if sonic_definition is not None:
             if sonic_definition_identity_sha256(sonic_definition) != (
@@ -4869,6 +5126,7 @@ def optimize_geometry(
     settings: OptimizerSettings | None = None,
     timeout: float | None = None,
     initial_hessian: np.ndarray | None = None,
+    initial_cartesian_gradient_hartree_per_bohr: np.ndarray | None = None,
     initial_hessian_source: str = "metric-diagonal",
     initial_symmetry_breaking_mode_displacement: InitialSymmetryBreakingModeDisplacement
     | None = None,
@@ -5044,6 +5302,9 @@ def optimize_geometry(
         ),
         periodic_pes_adapter=periodic_pes_adapter,
     )
+    service.initialize_electronic_accuracy_tier(
+        initial_cartesian_gradient_hartree_per_bohr
+    )
     # Backend-driven QM runs are governed by the immutable ORACLE--SMITH
     # symmetry contract. External evaluator tests without a persisted backend
     # manifest remain outside that deployment contract.
@@ -5160,6 +5421,10 @@ def optimize_geometry(
         requested_properties=(
             ("energy", "gradient") if settings.prefer_analytic_gradient else ("energy",)
         ),
+    )
+    current, _initial_accuracy_promoted = service.refine_accepted_electronic_accuracy(
+        current,
+        tag="accuracy-initial",
     )
     service.accept_electronic_state(current)
     service.initialize_coordinate_projector(q, current.coordinates_angstrom)
@@ -5305,6 +5570,7 @@ def optimize_geometry(
     final_gradient_verification: dict[str, object] | None = None
     final_hessian_refinement_attempted = False
     transition_index_refresh_attempted = False
+    prospective_convergence_final: dict[str, bool] | None = None
 
     for iteration in range(1, settings.max_steps + 1):
         if (
@@ -5347,7 +5613,11 @@ def optimize_geometry(
         convergence = _gaussian_like_convergence(
             settings, last_energy_change, convergence_gradient, last_cartesian_step_bohr
         )
-        if phase_index == len(phase_masks) - 1 and all(convergence.values()):
+        if (
+            phase_index == len(phase_masks) - 1
+            and all(convergence.values())
+            and service.electronic_accuracy_is_final()
+        ):
             if current.gradient_hartree_per_bohr is None:
                 (
                     gradient,
@@ -5432,14 +5702,19 @@ def optimize_geometry(
             current_damping = 0.0
             local_groups = _local_coordinate_groups(model, hessian, settings)
             hessian_mask = _hessian_sparsity_mask(model, hessian, settings)
+        # At large forces the quadratic model is least reliable.  Contract
+        # the radius from the current gradient with one system-independent
+        # rule, while leaving the normal trust controller responsible for
+        # recovery after a successful trial.
+        gradient_trust_radius = _gradient_adaptive_trust_radius(
+            trust_radius,
+            convergence_gradient,
+            settings,
+        )
+        if gradient_trust_radius < trust_radius:
+            trust_radius = gradient_trust_radius
         phase_gradient, phase_hessian = _restricted_phase_model(
             gradient, hessian, phase_mask, settings
-        )
-        step_trust_radius = _effective_gradient_trust_radius(
-            trust_radius,
-            gradient,
-            settings,
-            near_convergence=terminal_minimum_displacement_regime,
         )
         if use_micro_schedule:
             proposal = _inter_intra_micro_step(
@@ -5450,7 +5725,7 @@ def optimize_geometry(
                 gradient,
                 micro_masks[0][1],
                 micro_masks[1][1],
-                step_trust_radius,
+                trust_radius,
                 settings,
             )
         else:
@@ -5460,34 +5735,17 @@ def optimize_geometry(
                 q,
                 phase_hessian,
                 phase_gradient,
-                step_trust_radius,
+                trust_radius,
                 settings,
                 metric=service.optimizer_metric(current.coordinates_angstrom),
                 damping=current_damping,
                 transition_mode_reference=transition_mode_reference,
             )
-        far_from_minimum = bool(
-            settings.stationary_point == "minimum"
-            and _far_from_minimum_cauchy_required(
-                service,
-                current,
-                phase_gradient,
-                phase_hessian,
-                phase_mask,
-                step_trust_radius,
-                settings,
-            )
-        )
-        if far_from_minimum and not use_micro_schedule:
-            proposal = _preconditioned_cauchy_step(
-                service,
-                current,
-                q,
-                phase_hessian,
-                phase_gradient,
-                step_trust_radius,
-                settings,
-            )
+        # The first minimum step remains the ordinary Berny/RFO proposal and
+        # is protected by the dedicated geometric line search below.  Cauchy
+        # is only a quality floor for the first GDIIS proposal (iteration 2),
+        # never a replacement for the first optimization step.
+        far_from_minimum = False
         model_proposal = proposal
         if proposal.transition_mode_vector is not None:
             transition_mode_reference = proposal.transition_mode_vector
@@ -5536,6 +5794,28 @@ def optimize_geometry(
                 status=f"{gdiis_result.status}:inferior_to_rfo_model",
             )
             diis_step = None
+        if diis_step is not None and iteration == 2 and not use_micro_schedule:
+            cauchy_control = _preconditioned_cauchy_step(
+                service,
+                current,
+                q,
+                phase_hessian,
+                phase_gradient,
+                trust_radius,
+                settings,
+            )
+            if not _gdiis_step_passes_cauchy_control(
+                phase_gradient,
+                phase_hessian,
+                diis_step,
+                cauchy_control.step,
+            ):
+                gdiis_result = replace(
+                    gdiis_result,
+                    step=None,
+                    status=f"{gdiis_result.status}:inferior_to_cauchy_control",
+                )
+                diis_step = None
         if diis_step is not None:
             diis_step = np.where(phase_mask, diis_step, 0.0)
             proposal = StepProposal(
@@ -5557,14 +5837,14 @@ def optimize_geometry(
             )
         try:
             proposal = (
-                _enforce_proposal_gdv_internal_trust(proposal, service, current, q, step_trust_radius)
+                _enforce_proposal_gdv_internal_trust(proposal, service, current, q, trust_radius)
                 if settings.stationary_point == "transition_state"
                 else _enforce_proposal_cartesian_trust(
                     proposal,
                     service,
                     current,
                     q,
-                    step_trust_radius,
+                    trust_radius,
                     settings,
                 )
             )
@@ -5581,14 +5861,14 @@ def optimize_geometry(
             if len(phase_masks) > 1 and not proposal.policy.startswith("phase_"):
                 proposal = replace(proposal, policy=f"phase_{phase_name}:{proposal.policy}")
             proposal = (
-                _enforce_proposal_gdv_internal_trust(proposal, service, current, q, step_trust_radius)
+                _enforce_proposal_gdv_internal_trust(proposal, service, current, q, trust_radius)
                 if settings.stationary_point == "transition_state"
                 else _enforce_proposal_cartesian_trust(
                     proposal,
                     service,
                     current,
                     q,
-                    step_trust_radius,
+                    trust_radius,
                     settings,
                 )
             )
@@ -5620,8 +5900,19 @@ def optimize_geometry(
             proposed_cartesian_step_bohr,
         )
         gdv_prospective_converged = bool(
-            gdv_prospective_convergence is not None and all(gdv_prospective_convergence.values())
+            gdv_prospective_convergence is not None
+            and all(gdv_prospective_convergence.values())
+            and service.electronic_accuracy_is_final()
         )
+        minimum_prospective_convergence = _gaussian_minimum_prospective_convergence(
+            settings, convergence_gradient, proposed_cartesian_step_bohr
+        )
+        minimum_prospective_converged = bool(
+            minimum_prospective_convergence is not None
+            and all(minimum_prospective_convergence.values())
+            and service.electronic_accuracy_is_final()
+        )
+        prospective_converged = gdv_prospective_converged or minimum_prospective_converged
         stationary_repeat = bool(
             proposed_step_norm <= settings.stagnation_step_floor
             and _convergence_force_satisfied(convergence)
@@ -5633,7 +5924,7 @@ def optimize_geometry(
             and float(np.max(np.abs(proposed_cartesian_step_bohr)))
             <= settings.stagnation_step_floor
         )
-        if gdv_prospective_converged:
+        if prospective_converged:
             # GrdOpt/CONVEF tests the current evaluated force together with D,
             # the just-built displacement, before RedCar and before another
             # electronic-structure call. Record that final GDV cycle while
@@ -5646,17 +5937,30 @@ def optimize_geometry(
             actual = 0.0
             rho = 0.0
             accepted = False
-            message = "converged_transition_state_gdv_prospective_step"
+            message = (
+                "converged_transition_state_gdv_prospective_step"
+                if gdv_prospective_converged
+                else "converged_minimum_berny_prospective_step"
+            )
             rejected_trials = 0
             last_cartesian_step_bohr = proposed_cartesian_step_bohr.copy()
-            convergence = gdv_prospective_convergence
+            convergence = (
+                gdv_prospective_convergence
+                if gdv_prospective_converged
+                else minimum_prospective_convergence
+            )
+            prospective_convergence_final = dict(convergence)
             final_gradient_verification = {
                 "performed": False,
                 "confirmed": True,
                 "reason": "analytic_gradient",
             }
             converged = True
-            status = "converged_transition_state"
+            status = (
+                "converged_transition_state"
+                if settings.stationary_point == "transition_state"
+                else "converged_gaussian"
+            )
         elif stationary_repeat:
             # The current state already carries an evaluated energy and
             # gradient.  When its stationary-point model proposes an exactly
@@ -5723,8 +6027,12 @@ def optimize_geometry(
         lifecycle_epoch = (
             0 if chart_lifecycle_controller is None else chart_lifecycle_controller.snapshot.epoch
         )
-        if gdv_prospective_converged:
-            update_status = "gdv_convef_prospective_step_no_qm_evaluation"
+        if prospective_converged:
+            update_status = (
+                "gdv_convef_prospective_step_no_qm_evaluation"
+                if gdv_prospective_converged
+                else "berny_prospective_step_no_qm_evaluation"
+            )
         elif accepted:
             previous_gradient_inf = float(np.max(np.abs(gradient))) if gradient.size else 0.0
             previous_gradient_policy = str(fd_info["gradient_policy"])
@@ -5734,6 +6042,11 @@ def optimize_geometry(
             old_coordinates = current.coordinates_angstrom.copy()
             q = np.asarray(trial.q, dtype=float).copy()
             current = trial
+            accepted_step_energy = current.energy_hartree
+            current, accuracy_promoted = service.refine_accepted_electronic_accuracy(
+                current,
+                tag=f"accuracy-iteration-{iteration}",
+            )
             service.accept_electronic_state(current)
             lifecycle_result = None
             if chart_lifecycle_controller is not None:
@@ -5798,7 +6111,7 @@ def optimize_geometry(
             # like increases.
             last_energy_change = _signed_energy_change(
                 old_energy,
-                current.energy_hartree,
+                accepted_step_energy if accuracy_promoted else current.energy_hartree,
             )
             last_cartesian_step_bohr = (
                 aligned_cartesian_displacement(
@@ -5850,6 +6163,8 @@ def optimize_geometry(
                     selective_disabled = True
             if chart_changed:
                 update_status = f"{chart_hessian_status}_cross_epoch_secant_skipped"
+            elif accuracy_promoted:
+                update_status = "electronic_accuracy_promoted_cross_tier_secant_skipped"
             elif settings.stationary_point == "transition_state":
                 transported_hessian_history = _transported_optimizer_history(
                     service,
@@ -5889,7 +6204,7 @@ def optimize_geometry(
                 )
             if settings.sparse_hessian_updates:
                 hessian = _project_hessian_sparsity(hessian, hessian_mask)
-            if chart_changed:
+            if chart_changed or accuracy_promoted:
                 optimization_history = [(current, gradient.copy())]
                 gdv_hessian_history = [(current, gradient.copy())]
                 bad_model_ratio_count = 0
@@ -5899,7 +6214,7 @@ def optimize_geometry(
                 del optimization_history[: -settings.gdiis_history]
                 gdv_hessian_history.append((current, gradient.copy()))
                 del gdv_hessian_history[: -(len(q) + 1)]
-            if chart_changed:
+            if chart_changed or accuracy_promoted:
                 bad_model_ratio_count = 0
             elif settings.stationary_point == "transition_state":
                 # GDV DXRFO keeps the D2CorX model independently of the
@@ -5948,7 +6263,7 @@ def optimize_geometry(
             convergence = _gaussian_like_convergence(
                 settings, last_energy_change, convergence_gradient, last_cartesian_step_bohr
             )
-            if all(convergence.values()):
+            if all(convergence.values()) and service.electronic_accuracy_is_final():
                 index_status = None
                 if current.gradient_hartree_per_bohr is None:
                     (
@@ -6283,12 +6598,24 @@ def optimize_geometry(
     else:
         final_gradient = np.asarray(gradient, dtype=float).copy()
         _final_fd_info = fd_info
-    final_convergence = _gaussian_like_convergence(
-        settings,
-        last_energy_change,
-        _convergence_gradient(current, final_gradient, settings, service),
-        last_cartesian_step_bohr,
-    )
+    if prospective_convergence_final is not None:
+        # Gaussian's Berny driver accepts the current evaluated point after
+        # the prospective displacement test; the proposed point is not
+        # evaluated and therefore must not trigger a LINK-style refresh.
+        final_convergence = dict(prospective_convergence_final)
+        # The prospective Berny test has already evaluated the energy change
+        # associated with the current point.  Keep that accepted result when
+        # constructing the serialized final convergence record.
+        final_convergence["energy"] = True
+    else:
+        final_convergence = _gaussian_like_convergence(
+            settings,
+            last_energy_change,
+            _convergence_gradient(current, final_gradient, settings, service),
+            last_cartesian_step_bohr,
+        )
+    if getattr(service, "_adaptive_electronic_accuracy", False):
+        final_convergence["electronic_accuracy"] = service.electronic_accuracy_is_final()
     final_geometry_converged = all(final_convergence.values())
     exact_final_hessian = False
     final_cartesian_hessian_path: Path | None = None
@@ -8660,7 +8987,7 @@ def hessian_input_from_engine_hessian(
 ):
     """Compatibility wrapper around the canonical ``matrix_qm`` dispatcher."""
 
-    from matrix_qm import hessian_input_from_engine
+    from matrix_qm.hessians import hessian_input_from_engine
 
     return hessian_input_from_engine(
         engine,
@@ -8686,7 +9013,7 @@ def cartesian_vibrational_hessian_index_from_engine(
     Cartesian space.  This is the pre-optimization basin test; it is not
     inferred from the reduced optimizer-coordinate Hessian.
     """
-    from matrix_qm import cartesian_normal_modes_from_hessian
+    from matrix_qm.normal_modes import cartesian_normal_modes_from_hessian
 
     data = hessian_input_from_engine_hessian(engine, path, grd=grd, output=output)
     modes = cartesian_normal_modes_from_hessian(
@@ -8774,6 +9101,7 @@ def build_optimizer_hessian_from_gaussian_job(
     multiplicity: int = 1,
     executable: str | None = None,
     timeout: float | None = None,
+    use_b_prime: bool = False,
 ) -> tuple[np.ndarray, Path]:
     """Run a Gaussian frequency job and project its Cartesian Hessian into optimizer coordinates."""
 
@@ -8800,6 +9128,7 @@ def build_optimizer_hessian_from_gaussian_job(
         ensure_force=False,
         link0=(f"%chk={checkpoint_path.name}",),
     )
+    started = time.perf_counter()
     run = run_gaussian_job(
         root,
         executable=executable,
@@ -8808,6 +9137,9 @@ def build_optimizer_hessian_from_gaussian_job(
     )
     if run.success is not True:
         raise RuntimeError(run.message)
+    elapsed = time.perf_counter() - started
+    cartesian_gradient = None
+    hessian_coordinates_angstrom = np.asarray(geometry.coordinates_angstrom, dtype=float)
     if checkpoint_path.is_file():
         fchk_path = formchk_checkpoint(
             checkpoint_path,
@@ -8816,25 +9148,159 @@ def build_optimizer_hessian_from_gaussian_job(
         )
         fchk = read_gaussian_fchk(fchk_path)
         cartesian_hessian = fchk.to_hessian_input().cartesian_hessian
+        target_coordinates = np.asarray(geometry.coordinates_angstrom, dtype=float)
+        candidate_gradient = np.asarray(
+            getattr(fchk, "cartesian_gradient_hartree_per_bohr", ()), dtype=float
+        ).reshape(-1)
+        if candidate_gradient.shape == (target_coordinates.size,):
+            cartesian_gradient = candidate_gradient
         fchk_coordinates_angstrom = (
             np.asarray(fchk.cartesian_coordinates_bohr, dtype=float) * 0.529177210903
         )
-        target_coordinates = np.asarray(geometry.coordinates_angstrom, dtype=float)
         rotation = kabsch_rotation(fchk_coordinates_angstrom, target_coordinates)
-        _gradient, rotated_hessian = rotate_cartesian_derivatives(
-            np.zeros(target_coordinates.size, dtype=float),
+        rotated_gradient, rotated_hessian = rotate_cartesian_derivatives(
+            (
+                np.zeros(target_coordinates.size, dtype=float)
+                if cartesian_gradient is None
+                else cartesian_gradient
+            ),
             rotation,
             cartesian_hessian,
         )
         assert rotated_hessian is not None
         cartesian_hessian = rotated_hessian
+        if cartesian_gradient is not None:
+            cartesian_gradient = rotated_gradient
+        hessian_coordinates_angstrom = kabsch_align(
+            fchk_coordinates_angstrom, target_coordinates
+        )
     else:
         # Minimal test doubles may not implement Gaussian checkpoints. Keep the
         # log archive as their compatibility path; production GDV/G16 jobs use
         # the full-precision checkpoint branch above.
         data = hessian_input_from_gaussian_log(run.log_path)
         cartesian_hessian = data.cartesian_hessian
-    return optimizer_hessian_from_cartesian(cartesian_hessian, model), run.log_path
+        hessian_coordinates_angstrom = (
+            np.asarray(data.cartesian_coordinates_bohr, dtype=float) / ANGSTROM_TO_BOHR
+        )
+    if use_b_prime and cartesian_gradient is None:
+        raise RuntimeError(
+            "Gaussian Hessian seed requires its same-level Cartesian gradient for B-prime"
+        )
+    metadata_path = root / "hessian_seed_metadata.json"
+    metadata_path.write_text(
+        json.dumps(
+            {
+                "schema": "matrix.link.initial_hessian.gaussian.v1",
+                "engine": "gaussian",
+                "route": route,
+                "wall_time_seconds": elapsed,
+                "process_launches": 1,
+                "cartesian_gradient_included": cartesian_gradient is not None,
+                "b_prime_included": bool(use_b_prime),
+                "log": str(run.log_path),
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return optimizer_hessian_from_cartesian(
+        cartesian_hessian,
+        model,
+        cartesian_gradient_hartree_per_bohr=(cartesian_gradient if use_b_prime else None),
+        coordinates_angstrom=hessian_coordinates_angstrom,
+    ), run.log_path
+
+
+def _build_tblite_optimizer_hessian_seed(
+    xyzin_path: Path | str,
+    model: OptimizerCoordinateModel,
+    *,
+    run_dir: Path,
+    method: str,
+    charge: int,
+    multiplicity: int,
+    hessian_kind: str = "qm",
+) -> tuple[np.ndarray, Path]:
+    """Build a GFN-xTB Hessian from a persistent in-process tblite calculator."""
+
+    from matrix_xtb import TbliteSession
+
+    geometry = read_xyzin_geometry(Path(xyzin_path))
+    coordinates = np.asarray(geometry.coordinates_angstrom, dtype=float)
+    ncart = coordinates.size
+    step_bohr = 1.0e-3
+    step_angstrom = step_bohr / ANGSTROM_TO_BOHR
+    session = TbliteSession(
+        tuple(geometry.atoms),
+        charge=charge,
+        multiplicity=multiplicity,
+        method=method or "GFN2-xTB",
+    )
+    started = time.perf_counter()
+    center = session.evaluate(coordinates)
+    hessian = np.zeros((ncart, ncart), dtype=float)
+    flat = coordinates.reshape(-1)
+    for column in range(ncart):
+        plus = flat.copy()
+        minus = flat.copy()
+        plus[column] += step_angstrom
+        minus[column] -= step_angstrom
+        plus_gradient = session.evaluate(plus.reshape(coordinates.shape)).gradient_hartree_per_bohr
+        minus_gradient = session.evaluate(
+            minus.reshape(coordinates.shape)
+        ).gradient_hartree_per_bohr
+        hessian[:, column] = (
+            np.asarray(plus_gradient, dtype=float).reshape(-1)
+            - np.asarray(minus_gradient, dtype=float).reshape(-1)
+        ) / (2.0 * step_bohr)
+    hessian = 0.5 * (hessian + hessian.T)
+    elapsed = time.perf_counter() - started
+    artifact = run_dir / "tblite_cartesian_hessian.json"
+    artifact.write_text(
+        json.dumps(
+            {
+                "schema": "matrix.link.initial_hessian.tblite.v1",
+                "engine": "tblite",
+                "method": method or "GFN2-xTB",
+                "units": "hartree/bohr^2",
+                "gradient_units": "hartree/bohr",
+                "finite_difference_step_bohr": step_bohr,
+                "gradient_evaluations": 2 * ncart + 1,
+                "process_launches": 0,
+                "wall_time_seconds": elapsed,
+                "coordinates_angstrom": coordinates.tolist(),
+                "gradient_hartree_per_bohr": np.asarray(
+                    center.gradient_hartree_per_bohr, dtype=float
+                ).reshape(-1).tolist(),
+                "hessian": hessian.tolist(),
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    projected = (
+        optimizer_hessian_from_force_field_cartesian(
+            hessian,
+            model,
+            xyzin_path=xyzin_path,
+            coordinates_angstrom=coordinates,
+        )
+        if hessian_kind == "force_field"
+        else optimizer_hessian_from_cartesian(
+            hessian,
+            model,
+            cartesian_gradient_hartree_per_bohr=np.asarray(
+                center.gradient_hartree_per_bohr, dtype=float
+            ).reshape(-1),
+            coordinates_angstrom=coordinates,
+        )
+    )
+    return projected, artifact
 
 
 def build_optimizer_hessian_seed(
@@ -8915,6 +9381,16 @@ def build_optimizer_hessian_seed(
             timeout=timeout,
             hessian_kind=normalized_kind,
         )
+    if name == "tblite":
+        return _build_tblite_optimizer_hessian_seed(
+            xyzin_path,
+            model,
+            run_dir=root,
+            method=method or "GFN2-xTB",
+            charge=charge,
+            multiplicity=multiplicity,
+            hessian_kind=normalized_kind,
+        )
     if name == "pyscf":
         from matrix_pyscf import pyscf_cartesian_hessian
 
@@ -8971,6 +9447,7 @@ def build_optimizer_hessian_seed(
             multiplicity=multiplicity,
             executable=executable,
             timeout=timeout,
+            use_b_prime=normalized_kind == "qm",
         )
         return hessian, log_path
     if name == "orca":
@@ -9172,6 +9649,7 @@ def _normalized_hessian_engine(engine: str) -> str:
         "cfour": "cfour",
         "cfourfcmfinal": "cfour",
         "xtb": "xtb",
+        "tblite": "tblite",
         "pyscf": "pyscf",
     }
     try:
@@ -9625,6 +10103,18 @@ def _lindh_swart_special_hessian(
         if special_indices
         else np.zeros((coords.size, coords.size), dtype=float)
     )
+    extra_torsion_b, extra_torsion_curvatures = _missing_redundant_torsion_terms(
+        source_definition,
+        coords,
+        {
+            index: curvature
+            for index, curvature in zip(special_indices, curvatures, strict=True)
+        },
+    )
+    if len(extra_torsion_curvatures):
+        special_cartesian_hessian_angstrom += extra_torsion_b.T @ (
+            extra_torsion_curvatures[:, None] * extra_torsion_b
+        )
     cartesian_hessian = np.asarray(
         lindh.effective_hessian_hartree_per_bohr2,
         dtype=float,
@@ -10054,33 +10544,19 @@ def _gaussian_berny_pseudobond_hessian(
     if coords.shape != (len(atoms), 3):
         raise ValueError("Berny coordinates do not match the atom list")
     numbers = tuple(int(atomic_number(atom) or 0) for atom in atoms)
-    primitive_index = {
-        primitive.identifier: index for index, primitive in enumerate(definition.primitives)
-    }
-    primitive_hessian = np.diag(
-        [_gaussian_gredfc_primitive_curvature(p, numbers, coords) for p in definition.primitives]
+    primitive_curvatures = np.asarray(
+        [
+            _gaussian_gredfc_primitive_curvature(primitive, numbers, coords)
+            for primitive in definition.primitives
+        ],
+        dtype=float,
     )
-    gic_by_label = {label: gic for gic in definition.gics for label in (gic.identifier, gic.name)}
-    sonic_labels = model.sonic_labels or model.labels
-    sonic_transform = np.zeros((len(sonic_labels), len(definition.primitives)), dtype=float)
-    for row, label in enumerate(sonic_labels):
-        gic = gic_by_label.get(label)
-        if gic is None:
-            raise ValueError(f"SONIC coordinate {label!r} is absent from the frozen definition")
-        for primitive_id, coefficient in gic.coefficients or ((gic.primitive_id, 1.0),):
-            if primitive_id not in primitive_index:
-                raise ValueError(f"unknown primitive {primitive_id!r} in {label!r}")
-            sonic_transform[row, primitive_index[primitive_id]] += float(coefficient)
-    primitive_from_active = _primitive_from_active_matrix(
+    return _primitive_diagonal_hessian_to_active(
         model,
-        sonic_transform,
-        definition=definition,
+        definition,
+        primitive_curvatures,
         coordinates_angstrom=coords,
     )
-    if np.linalg.matrix_rank(primitive_from_active, tol=1.0e-10) != len(model.labels):
-        raise ValueError("primitive-to-SONIC Berny transform is rank deficient")
-    hessian = primitive_from_active.T @ primitive_hessian @ primitive_from_active
-    return 0.5 * (hessian + hessian.T)
 
 
 def _primitive_from_active_matrix(
@@ -10172,7 +10648,151 @@ def _primitive_diagonal_hessian_to_active(
     if np.linalg.matrix_rank(primitive_from_active, tol=1.0e-10) != len(model.labels):
         raise ValueError("primitive-to-active SONIC transform is rank deficient")
     hessian = primitive_from_active.T @ (values[:, None] * primitive_from_active)
+    extra_b, extra_curvatures = _missing_redundant_torsion_terms(
+        source_definition,
+        np.asarray(coordinates_angstrom, dtype=float),
+        {
+            index: float(values[index])
+            for index, primitive in enumerate(source_definition.primitives)
+            if (
+                str(getattr(primitive, "function", "")).upper() == "D"
+                and str(getattr(primitive, "family", "")).upper() == "TORSION"
+            )
+        },
+    )
+    if len(extra_curvatures):
+        extra_from_active = extra_b @ cartesian_from_active_angstrom
+        hessian += extra_from_active.T @ (
+            extra_curvatures[:, None] * extra_from_active
+        )
     return _validate_optimizer_hessian(hessian, len(model.labels))
+
+
+def _missing_redundant_torsion_primitives(
+    definition: object,
+    curvature_by_index: Mapping[int, float],
+) -> tuple[tuple[object, float], ...]:
+    """Materialize omitted proper dihedrals with their empirical curvature.
+
+    Berny-like empirical models assign one force constant to every redundant
+    proper dihedral around a bonded atom pair.  A compact SONIC chart can keep
+    one or a few representatives.  The omitted rows must be restored before
+    projection because equivalent dihedrals have distinct Cartesian Wilson
+    vectors; scaling one representative preserves total weight but loses the
+    associated directional coupling.
+
+    This expands only the empirical Hessian model.  The optimized SONIC chart,
+    including its C1 coordinates and torsional periodicities, is unchanged.
+    """
+
+    from matrix_smith import GICPrimitive
+
+    primitives = tuple(getattr(definition, "primitives", ()))
+    pseudo_bonds = {
+        tuple(sorted((int(left), int(right))))
+        for left, right in getattr(definition, "pseudo_bonds", ())
+    }
+    adjacency: dict[int, set[int]] = {}
+    for primitive in primitives:
+        if str(getattr(primitive, "function", "")).upper() != "R":
+            continue
+        atoms = tuple(int(atom) for atom in getattr(primitive, "atoms", ()))
+        if len(atoms) != 2:
+            continue
+        bond = tuple(sorted(atoms))
+        if bond in pseudo_bonds:
+            continue
+        left, right = bond
+        adjacency.setdefault(left, set()).add(right)
+        adjacency.setdefault(right, set()).add(left)
+
+    torsions_by_bond: dict[tuple[int, int], list[tuple[int, tuple[int, ...]]]] = {}
+    for raw_index, raw_curvature in curvature_by_index.items():
+        index = int(raw_index)
+        if index < 0 or index >= len(primitives):
+            raise ValueError("torsional curvature index is outside the frozen definition")
+        if not math.isfinite(float(raw_curvature)) or float(raw_curvature) <= 0.0:
+            raise ValueError("torsional curvatures must be positive and finite")
+        primitive = primitives[index]
+        if (
+            str(getattr(primitive, "function", "")).upper() != "D"
+            or str(getattr(primitive, "family", "")).upper() != "TORSION"
+        ):
+            continue
+        atoms = tuple(int(atom) for atom in getattr(primitive, "atoms", ()))
+        if len(atoms) < 4:
+            continue
+        bond = tuple(sorted((atoms[1], atoms[2])))
+        if bond in pseudo_bonds or bond[1] not in adjacency.get(bond[0], set()):
+            continue
+        canonical = min(atoms, tuple(reversed(atoms)))
+        torsions_by_bond.setdefault(bond, []).append((index, canonical))
+
+    additions: list[tuple[object, float]] = []
+    for (left, right), entries in sorted(torsions_by_bond.items()):
+        quartets = {
+            min(
+                (outer_left, left, right, outer_right),
+                (outer_right, right, left, outer_left),
+            )
+            for outer_left in adjacency.get(left, set()).difference({right})
+            for outer_right in adjacency.get(right, set()).difference({left})
+            if len({outer_left, left, right, outer_right}) == 4
+        }
+        represented = {quartet for _index, quartet in entries}
+        curvature = float(
+            np.mean([float(curvature_by_index[index]) for index, _quartet in entries])
+        )
+        for quartet in sorted(quartets.difference(represented)):
+            ordinal = len(additions) + 1
+            additions.append(
+                (
+                    GICPrimitive(
+                        identifier=f"REDUNDANT_TORSION_{ordinal:04d}",
+                        name=f"REDUNDANT_TORSION_{ordinal:04d}",
+                        family="TORSION",
+                        function="D",
+                        atoms=tuple(int(atom) for atom in quartet),
+                    ),
+                    curvature,
+                )
+            )
+    return tuple(additions)
+
+
+def _missing_redundant_torsion_terms(
+    definition: object,
+    coordinates_angstrom: np.ndarray,
+    curvature_by_index: Mapping[int, float],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return Wilson rows and curvatures omitted by SONIC compression."""
+
+    additions = _missing_redundant_torsion_primitives(
+        definition,
+        curvature_by_index,
+    )
+    ncart = int(np.asarray(coordinates_angstrom, dtype=float).size)
+    if not additions:
+        return np.zeros((0, ncart), dtype=float), np.zeros(0, dtype=float)
+    from matrix_smith import build_primitive_b_matrix
+
+    expanded_definition = replace(
+        definition,
+        primitives=tuple(primitive for primitive, _curvature in additions),
+        gics=(),
+    )
+    rows = np.asarray(
+        build_primitive_b_matrix(
+            expanded_definition,
+            coordinates_angstrom=np.asarray(coordinates_angstrom, dtype=float),
+        ).rows,
+        dtype=float,
+    )
+    curvatures = np.asarray(
+        [curvature for _primitive, curvature in additions],
+        dtype=float,
+    )
+    return rows, curvatures
 
 
 def _berny_geometric_fragment_hessian(
@@ -10215,7 +10835,10 @@ def _berny_geometric_fragment_hessian(
             curvatures.append(0.05 * ANGSTROM_TO_BOHR**2)
         else:
             curvatures.append(_gaussian_gredfc_primitive_curvature(primitive, numbers, coords))
-    primitive_hessian = np.diag(curvatures)
+    primitive_curvatures = np.asarray(curvatures, dtype=float)
+    primitive_hessian = np.diag(
+        primitive_curvatures
+    )
     gic_by_label = {label: gic for gic in definition.gics for label in (gic.identifier, gic.name)}
     sonic_labels = model.sonic_labels or model.labels
     sonic_transform = np.zeros((len(sonic_labels), len(definition.primitives)), dtype=float)
@@ -10234,6 +10857,31 @@ def _berny_geometric_fragment_hessian(
     if np.linalg.matrix_rank(primitive_from_active, tol=1.0e-10) != len(model.labels):
         raise ValueError("primitive-to-SONIC fragment transform is rank deficient")
     hessian = primitive_from_active.T @ primitive_hessian @ primitive_from_active
+    extra_b, extra_curvatures = _missing_redundant_torsion_terms(
+        definition,
+        coords,
+        {
+            index: float(primitive_curvatures[index])
+            for index, primitive in enumerate(definition.primitives)
+            if (
+                str(getattr(primitive, "function", "")).upper() == "D"
+                and str(getattr(primitive, "family", "")).upper() == "TORSION"
+            )
+        },
+    )
+    if len(extra_curvatures):
+        cartesian_from_active_angstrom = (
+            _optimizer_directions_at_geometry(
+                model,
+                definition,
+                coords,
+            ).T
+            / ANGSTROM_TO_BOHR
+        )
+        extra_from_active = extra_b @ cartesian_from_active_angstrom
+        hessian += extra_from_active.T @ (
+            extra_curvatures[:, None] * extra_from_active
+        )
     return 0.5 * (hessian + hessian.T)
 
 
@@ -10284,6 +10932,32 @@ def _gaussian_gredfc_primitive_curvature(
             for neighbour in neighbours
         ]
         return 0.5 * (float(np.mean(bend_curvatures)) + float(np.mean(torsional_curvatures)))
+    if function == "H" and len(indices) == 4:
+        center, first, second, out = indices
+        neighbours = (first, second, out)
+        bend_curvatures = [
+            0.160 if atomic_numbers[left] == 1 or atomic_numbers[right] == 1 else 0.250
+            for left, right in combinations(neighbours, 2)
+        ]
+        torsional_curvatures = [
+            _gaussian_fctors(
+                _distance_bohr(coordinates_angstrom, center, neighbour),
+                atomic_numbers[center],
+                atomic_numbers[neighbour],
+            )
+            for neighbour in neighbours
+        ]
+        angular_curvature = 0.5 * (
+            float(np.mean(bend_curvatures)) + float(np.mean(torsional_curvatures))
+        )
+        radius_angstrom = float(
+            np.linalg.norm(coordinates_angstrom[out] - coordinates_angstrom[center])
+        )
+        if not np.isfinite(radius_angstrom) or radius_angstrom <= 1.0e-10:
+            raise ValueError("Berny out-of-plane height has a singular center-to-atom radius")
+        # H = r sin(U), so its local Berny curvature in the native
+        # Hartree/angstrom^2 coordinate unit is k_U/r^2.
+        return angular_curvature / (radius_angstrom * radius_angstrom)
     if function == "RPCB" and primitive.family == "PSEUDO_CYCLE_BEND":
         terms = _encoded_component_terms(primitive.refs, arity=3)
         return float(
@@ -11567,97 +12241,35 @@ def _selective_fallback_status(settings: OptimizerSettings, selective_disabled: 
     return "fallback_full_fd" if selective_disabled else "selective_active"
 
 
-def _active_optimizer_metric(
-    service: GeometryEvaluationService,
-    current: OptimizerEvaluation,
-    active_mask: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Return active indices, dx/dq in Å and bohr, and the full SONIC metric."""
-
-    directions_angstrom = np.asarray(
-        service.coordinate_directions(current.coordinates_angstrom), dtype=float
-    )
-    mask = np.asarray(active_mask, dtype=bool).reshape(-1)
-    if mask.shape != (directions_angstrom.shape[0],):
-        mask = np.ones(directions_angstrom.shape[0], dtype=bool)
-    indices = np.flatnonzero(mask)
-    active_angstrom = directions_angstrom[indices]
-    active_bohr = active_angstrom * ANGSTROM_TO_BOHR
-    metric = active_bohr @ active_bohr.T
-    metric = 0.5 * (metric + metric.T)
-    return indices, active_angstrom, active_bohr, metric
-
-
-def _far_from_minimum_cauchy_required(
-    service: GeometryEvaluationService,
-    current: OptimizerEvaluation,
-    gradient: np.ndarray,
-    hessian: np.ndarray,
-    active_mask: np.ndarray,
+def _gradient_adaptive_trust_radius(
     trust_radius: float,
+    gradient: np.ndarray,
     settings: OptimizerSettings,
-) -> bool:
-    """Select Cauchy only for a high-force, oversized quadratic-model step."""
+) -> float:
+    """Limit the trust radius from the current maximum Cartesian gradient.
 
-    g = np.asarray(gradient, dtype=float).reshape(-1)
-    matrix = 0.5 * (np.asarray(hessian, dtype=float) + np.asarray(hessian, dtype=float).T)
-    indices, directions_angstrom, directions_bohr, metric = _active_optimizer_metric(
-        service, current, active_mask
-    )
-    if indices.size == 0 or matrix.shape != (g.size, g.size):
-        return False
-    active_gradient = g[indices]
-    try:
-        metric_inverse = np.linalg.pinv(metric, rcond=1.0e-10, hermitian=True)
-        projected_cartesian_gradient = directions_bohr.T @ (metric_inverse @ active_gradient)
-        projected_max_force = float(np.max(np.abs(projected_cartesian_gradient)))
-
-        metric_values, metric_vectors = np.linalg.eigh(metric)
-        metric_floor = max(
-            float(np.max(np.abs(metric_values), initial=0.0)) * 1.0e-10,
-            settings.min_abs_metric_diagonal,
-        )
-        inverse_sqrt_metric = (
-            metric_vectors
-            @ np.diag(1.0 / np.sqrt(np.maximum(metric_values, metric_floor)))
-            @ metric_vectors.T
-        )
-        active_hessian = matrix[np.ix_(indices, indices)]
-        orthonormal_hessian = inverse_sqrt_metric @ active_hessian @ inverse_sqrt_metric
-        orthonormal_hessian = 0.5 * (orthonormal_hessian + orthonormal_hessian.T)
-        eigenvalues, eigenvectors = np.linalg.eigh(orthonormal_hessian)
-        maximum = max(
-            float(np.max(np.abs(eigenvalues), initial=0.0)),
-            settings.min_hessian_eigenvalue,
-        )
-        curvature_floor = max(
-            settings.min_hessian_eigenvalue,
-            maximum / settings.max_hessian_condition,
-        )
-        positive_curvature = np.maximum(eigenvalues, curvature_floor)
-        orthonormal_gradient = inverse_sqrt_metric @ active_gradient
-        orthonormal_step = -eigenvectors @ (
-            (eigenvectors.T @ orthonormal_gradient) / positive_curvature
-        )
-        active_step = inverse_sqrt_metric @ orthonormal_step
-        cartesian_step = (directions_angstrom.T @ active_step).reshape(
-            current.coordinates_angstrom.shape
-        )
-        predicted_rmsd = _cartesian_rms_displacement_angstrom(
-            current.coordinates_angstrom,
-            current.coordinates_angstrom + cartesian_step,
-        )
-    except (FloatingPointError, ValueError, np.linalg.LinAlgError):
-        return False
-
-    force_threshold = settings.far_from_minimum_force_factor * float(settings.max_force_tolerance)
-    displacement_threshold = settings.far_from_minimum_displacement_factor * float(trust_radius)
-    return bool(
-        np.isfinite(projected_max_force)
-        and np.isfinite(predicted_rmsd)
-        and projected_max_force > force_threshold
-        and predicted_rmsd > displacement_threshold
-    )
+    The cube-root scaling uses only the force/convergence threshold.  It
+    therefore does not depend on the molecule, atom count, or chemical type.
+    Below the requested force threshold the regular trust controller is left
+    unchanged.
+    """
+    radius = float(trust_radius)
+    if settings.stationary_point != "minimum" or not np.isfinite(radius):
+        return radius
+    values = np.asarray(gradient, dtype=float).reshape(-1)
+    if values.size == 0 or not np.all(np.isfinite(values)):
+        return radius
+    max_force = float(np.max(np.abs(values)))
+    force_tolerance = max(float(settings.max_force_tolerance), np.finfo(float).eps)
+    force_ratio = max_force / force_tolerance
+    if not np.isfinite(force_ratio) or force_ratio <= 1.0:
+        return radius
+    # A cube-root contraction preserves a larger, still force-controlled
+    # radius once the initial model is reliable; this avoids unnecessary
+    # extra geometry evaluations on small systems while remaining conservative
+    # far from a stationary point.
+    scaled = float(settings.trust_radius) / force_ratio ** (1.0 / 3.0)
+    return max(float(settings.min_trust_radius), min(radius, scaled))
 
 
 def _minimum_effective_hessian_model(
@@ -11868,7 +12480,7 @@ def _preconditioned_cauchy_step(
     radius: float,
     settings: OptimizerSettings,
 ) -> StepProposal:
-    """Return the Cauchy point of the conditioned full-metric model.
+    """Return the trust-restricted Cauchy point of the full-metric model.
 
     In the orthonormal chart ``y = G**(1/2) q``, the Cauchy direction is
     ``-g_y`` and its unconstrained minimizer is
@@ -11890,10 +12502,18 @@ def _preconditioned_cauchy_step(
         scaled_step = np.zeros_like(scaled_gradient)
     else:
         scaled_step = -(numerator / denominator) * scaled_gradient
+    metric_target = (
+        float(radius)
+        * ANGSTROM_TO_BOHR
+        * math.sqrt(max(int(current.coordinates_angstrom.shape[0]), 1))
+    )
+    scaled_norm = float(np.linalg.norm(scaled_step))
+    if np.isfinite(scaled_norm) and scaled_norm > metric_target > 0.0:
+        scaled_step *= metric_target / scaled_norm
     step = inverse_sqrt_metric @ scaled_step
     proposal = StepProposal(
         step=step,
-        policy="full_metric_cauchy_far_from_minimum",
+        policy="full_metric_cauchy_control",
         hessian_min_eigenvalue=minimum,
         hessian_condition=condition,
         damping_shift=0.0,
@@ -12792,34 +13412,6 @@ def _accepted_optimizer_trust_update(
     return new_damping, new_radius
 
 
-def _effective_gradient_trust_radius(
-    controller_radius: float,
-    gradient: np.ndarray,
-    settings: OptimizerSettings,
-    *,
-    near_convergence: bool = False,
-) -> float:
-    """Return the gradient-adapted radius for the current minimum step.
-
-    The controller radius remains the persistent trust-region state.  The
-    gradient adaptation is a local step bound only: it is active for minima
-    sufficiently far from convergence and is deliberately disabled for
-    transition states and the terminal convergence regime.
-    """
-    radius = float(controller_radius)
-    if settings.stationary_point == "transition_state" or near_convergence:
-        return radius
-    force = np.asarray(gradient, dtype=float).reshape(-1)
-    if force.size == 0 or not np.all(np.isfinite(force)):
-        return radius
-    force_max = float(np.max(np.abs(force)))
-    force_tol = float(settings.max_force_tolerance)
-    if force_max <= 10.0 * force_tol:
-        return radius
-    adapted = float(settings.trust_radius) * math.sqrt(force_tol / force_max)
-    return min(radius, adapted)
-
-
 def _rejected_optimizer_trust_update(
     damping: float,
     trust_radius: float,
@@ -12885,10 +13477,11 @@ def _evaluate_step_trials(
 ) -> tuple[OptimizerEvaluation, np.ndarray, float, float, float, bool, str, int]:
     current_energy = current.energy_hartree
     candidate_step = np.asarray(step, dtype=float).reshape(-1)
-    # One model proposal corresponds to one QM trial.  A rejection contracts
-    # the trust region and the next optimizer iteration constructs a new step;
-    # LINK never converts one proposal into an in-cycle backtracking scan.
-    reductions = 0
+    reductions = (
+        max(0, int(settings.line_search_reductions))
+        if int(iteration) == 1 and settings.stationary_point == "minimum"
+        else 0
+    )
     controller = TrustRegionController(
         ControllerSettings(
             acceptance_threshold=settings.acceptance_threshold,
@@ -12950,24 +13543,6 @@ def _evaluate_step_trials(
                 decision.predicted_reduction,
                 decision.actual_reduction,
                 "accepted_pyfock_ase",
-            )
-        if (
-            far_from_minimum
-            and settings.stationary_point == "minimum"
-            and np.isfinite(actual)
-            and actual >= 0.0
-        ):
-            # Far from a minimum the Hessian model is deliberately treated as
-            # a preconditioner, not as an acceptance oracle.  A finite
-            # downhill Cauchy step is therefore accepted even when its model
-            # ratio is poor; this avoids spending extra backend evaluations
-            # repairing an untrusted quadratic model.
-            decision = TrialDecision(
-                True,
-                decision.ratio,
-                decision.predicted_reduction,
-                decision.actual_reduction,
-                "accepted_downhill_far_from_minimum",
             )
         if settings.stationary_point == "transition_state":
             rho = decision.ratio
@@ -13220,7 +13795,7 @@ def _safeguarded_gdiis_step(
     """
 
     history_size = len(history)
-    if history_size < 3:
+    if history_size < 2:
         return GDIISStepResult(
             None,
             "insufficient_stable_history",
@@ -13232,8 +13807,9 @@ def _safeguarded_gdiis_step(
     available = list(history[-settings.gdiis_history :])
     discarded_before_window = history_size - len(available)
     last_status = "insufficient_stable_history"
-    # Three accepted points are the smallest stable Pulay history.
-    for first in range(0, len(available) - 2):
+    # Two accepted points are the smallest Pulay history.  Rank, coefficient,
+    # descent, model and Cartesian-trust safeguards remain unchanged.
+    for first in range(0, len(available) - 1):
         records = available[first:]
         size = len(records)
         gradients = np.vstack([np.asarray(item[2], dtype=float) for item in records])
@@ -13348,7 +13924,7 @@ def _safeguarded_gdiis_step(
             size,
             discarded,
         )
-    # No numerically admissible suffix of three or more records remains.  Reset
+    # No numerically admissible suffix of two or more records remains.  Reset
     # the unusable Pulay subspace while retaining the current accepted point.
     discarded = max(0, history_size - 1)
     return GDIISStepResult(
@@ -13437,13 +14013,7 @@ def _regularized_gdiis_step_is_preferred(
     gdiis_step: np.ndarray,
     model_step: np.ndarray,
 ) -> bool:
-    """Use a regularized Pulay step only when it improves the local model.
-
-    Unregularized GDIIS retains its established precedence.  Regularization is
-    a stabilization of an extrapolation, so it must not displace an RFO step
-    with a larger positive quadratic-model reduction already available at the
-    same point.
-    """
+    """Use a regularized Pulay step only when it improves the local model."""
 
     if ":regularized=" not in str(status):
         return True
@@ -13453,6 +14023,26 @@ def _regularized_gdiis_step_is_preferred(
         abs(gdiis_reduction), abs(model_reduction), 1.0
     )
     return bool(gdiis_reduction + tolerance >= model_reduction)
+
+
+def _gdiis_step_passes_cauchy_control(
+    gradient: np.ndarray,
+    hessian: np.ndarray,
+    gdiis_step: np.ndarray,
+    cauchy_step: np.ndarray,
+) -> bool:
+    """Require the first GDIIS proposal to beat the Cauchy model floor."""
+
+    gdiis_reduction = _predicted_reduction(gradient, hessian, gdiis_step)
+    cauchy_reduction = _predicted_reduction(gradient, hessian, cauchy_step)
+    tolerance = 64.0 * np.finfo(float).eps * max(
+        abs(gdiis_reduction), abs(cauchy_reduction), 1.0
+    )
+    return bool(
+        np.isfinite(gdiis_reduction)
+        and gdiis_reduction > 0.0
+        and gdiis_reduction + tolerance >= cauchy_reduction
+    )
 
 
 def _minimum_terminal_confirmation_required(
@@ -13611,7 +14201,7 @@ def _update_hessian(
     base = np.asarray(hessian, dtype=float)
     automatic = settings.hessian_update == "auto"
     status_prefix = f"{'auto_' if automatic else ''}{scheme}"
-    if scheme == "bofill" and cartesian_step_bohr is not None:
+    if scheme in {"bofill", "bfgs_bofill"} and cartesian_step_bohr is not None:
         cartesian_step = np.asarray(cartesian_step_bohr, dtype=float).reshape(-1)
         if not np.all(np.isfinite(cartesian_step)):
             return 0.5 * (base + base.T), f"{status_prefix}_skipped_nonfinite_cartesian_step"
@@ -13624,9 +14214,12 @@ def _update_hessian(
             return 0.5 * (base + base.T), f"{status_prefix}_skipped_subresolution_cartesian_step"
     if scheme == "sr1":
         updated, status = _sr1_update(base, step, y)
-    elif scheme == "bofill":
+    elif scheme == "sella_ts_bfgs":
+        updated, status = _sella_ts_bfgs_update(base, step, y)
+    elif scheme in {"bofill", "bfgs_bofill"}:
+        update = _bofill_update if scheme == "bofill" else _bfgs_bofill_update
         if coordinate_unit_scales is None:
-            updated, status = _bofill_update(base, step, y)
+            updated, status = update(base, step, y)
         else:
             unit_scales = np.asarray(coordinate_unit_scales, dtype=float).reshape(-1)
             if (
@@ -13639,7 +14232,7 @@ def _update_hessian(
             gdv_hessian = inverse_unit_scales[:, None] * base * inverse_unit_scales[None, :]
             gdv_step = unit_scales * np.asarray(step, dtype=float).reshape(-1)
             gdv_y = inverse_unit_scales * np.asarray(y, dtype=float).reshape(-1)
-            gdv_updated, status = _bofill_update(gdv_hessian, gdv_step, gdv_y)
+            gdv_updated, status = update(gdv_hessian, gdv_step, gdv_y)
             updated = unit_scales[:, None] * gdv_updated * unit_scales[None, :]
             status += "_gdv_bohr_radian_units"
     else:

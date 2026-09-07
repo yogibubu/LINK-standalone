@@ -1817,6 +1817,19 @@ def _apply_point_group_projector(
         if reference_coordinates_angstrom is not None
         else None
     )
+    if coords_for_global is not None and any(
+        primitive.family == "LINEAR_BEND" for primitive in primitives
+    ):
+        coupled_angular = _apply_cartesian_interfragment_projector(
+            gics,
+            primitives,
+            point_group=point_group,
+            operations=operations,
+            reference_coordinates_angstrom=coords_for_global,
+            couple_linear_angular=True,
+        )
+        if coupled_angular is not None:
+            return coupled_angular
     has_local_xh = any(gic.family == "LOCAL_XH_STRETCH" for gic in gics)
     has_native_ring_puckering = any(
         primitive.family == "RING_PUCKER_COMPONENT" and primitive.function in {"U", "D"}
@@ -1952,6 +1965,24 @@ def _apply_point_group_projector(
                 operations=operations,
                 reference_coordinates_angstrom=coords_for_global,
             )
+            if global_projected is None and any(
+                primitive.family == "LINEAR_BEND" for primitive in primitives
+            ):
+                # At an exactly linear center, bends, linear bends, torsions,
+                # and out-of-plane primitives can be individually singular or
+                # redundant even though their combined angular tangent space
+                # is closed under the molecular point group.  Project that
+                # angular space as one dimensionless block while keeping bond
+                # stretches separate.  This preserves the full molecular
+                # symmetry without mixing length and angular units.
+                global_projected = _apply_cartesian_interfragment_projector(
+                    gics,
+                    primitives,
+                    point_group=point_group,
+                    operations=operations,
+                    reference_coordinates_angstrom=coords_for_global,
+                    couple_linear_angular=True,
+                )
             if global_projected is None:
                 global_projected = _apply_rank_revealing_global_projector(
                 gics,
@@ -2097,6 +2128,7 @@ def _apply_cartesian_interfragment_projector(
     operations: tuple[GICPointGroupOperation, ...],
     reference_coordinates_angstrom: np.ndarray,
     repair_keys: frozenset[tuple[str, str]] | None = None,
+    couple_linear_angular: bool = False,
 ) -> tuple[tuple[FrozenGIC, ...], GICSymmetrizationDiagnostics] | None:
     """Build pure-family SALCs for an intermolecular coordinate model.
 
@@ -2126,6 +2158,7 @@ def _apply_cartesian_interfragment_projector(
             gic,
             primitive_by_id=primitive_by_id,
             separate_domains=separate_domains,
+            couple_linear_angular=couple_linear_angular,
         )
         source_blocks.setdefault(key, []).append(gic)
     if not source_blocks:
@@ -2169,6 +2202,7 @@ def _apply_cartesian_interfragment_projector(
             if _projector_primitive_pool_key(
                 primitive,
                 separate_domains=separate_domains,
+                couple_linear_angular=couple_linear_angular,
             )
             == key
         )
@@ -4813,7 +4847,16 @@ def _projector_primitive_pool_key(
     primitive: GICPrimitive,
     *,
     separate_domains: bool,
+    couple_linear_angular: bool = False,
 ) -> tuple[str, str]:
+    if couple_linear_angular and primitive.family in {
+        "BEND",
+        "LINEAR_BEND",
+        "TORSION",
+        "OUT_OF_PLANE",
+        "IMPROPER_DIHEDRAL",
+    }:
+        return ("COUPLED_ANGULAR", "COUPLED_ANGULAR")
     base = _symmetry_pool_key(primitive.family)
     if not separate_domains or not (
         primitive.refs and primitive.refs[0] == "PSEUDOBOND_CONTACT_SUPPORT"
@@ -4830,7 +4873,16 @@ def _projector_gic_pool_key(
     *,
     primitive_by_id: dict[str, GICPrimitive],
     separate_domains: bool,
+    couple_linear_angular: bool = False,
 ) -> tuple[str, str]:
+    if couple_linear_angular and gic.family in {
+        "BEND",
+        "LINEAR_BEND",
+        "TORSION",
+        "OUT_OF_PLANE",
+        "IMPROPER_DIHEDRAL",
+    }:
+        return ("COUPLED_ANGULAR", "COUPLED_ANGULAR")
     base = _symmetry_pool_key(gic.family)
     if not separate_domains:
         return base

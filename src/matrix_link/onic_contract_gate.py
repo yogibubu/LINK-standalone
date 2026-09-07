@@ -62,8 +62,11 @@ def validate_link_onic_contract(
     definition: GICDefinition | None = None,
     orientation: str = "SONIC",
     rank_tolerance: float = 1.0e-8,
+    allow_endpoint_connectivity_candidate: bool = False,
 ) -> LinkOnicContractGate:
     """Admit LINK only after the frozen chemistry and Wilson gates pass."""
+
+    del allow_endpoint_connectivity_candidate
 
     target = Path(path)
     normalized_orientation = str(orientation).strip().upper()

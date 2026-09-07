@@ -85,6 +85,64 @@ def bofill_update(
     return 0.5 * (updated + updated.T), f"bofill_msp_phi={powell_weight:.3f}"
 
 
+def bfgs_bofill_update(
+    hessian: np.ndarray, step: np.ndarray, y: np.ndarray
+) -> tuple[np.ndarray, str]:
+    """Blend secant-exact BFGS and Bofill updates using secant alignment."""
+
+    s = np.asarray(step, dtype=float).reshape(-1)
+    yvec = np.asarray(y, dtype=float).reshape(-1)
+    s2 = float(s @ s)
+    sy = float(s @ yvec)
+    base = 0.5 * (np.asarray(hessian, dtype=float) + np.asarray(hessian, dtype=float).T)
+    model_curvature = float(s @ (base @ s))
+    if s2 <= 1.0e-24 or float(yvec @ yvec) <= 1.0e-24:
+        return base, "bfgs_bofill_skipped_null_secant"
+    if model_curvature > 1.0e-12 and sy >= 0.2 * model_curvature:
+        bfgs_weight = 1.0
+    elif model_curvature > 1.0e-12 and sy > 0.0:
+        bfgs_weight = float(np.clip(sy / (0.2 * model_curvature), 0.0, 1.0))
+    else:
+        bfgs_weight = 0.0
+    bfgs, bfgs_status = bfgs_update(hessian, s, yvec, damp=False)
+    bofill, _bofill_status = bofill_update(hessian, s, yvec)
+    if "skipped" in bfgs_status:
+        bfgs_weight = 0.0
+    updated = bfgs_weight * bfgs + (1.0 - bfgs_weight) * bofill
+    return (
+        0.5 * (updated + updated.T),
+        f"bfgs_bofill_bfgs_weight={bfgs_weight:.6f}",
+    )
+
+
+def sella_ts_bfgs_update(
+    hessian: np.ndarray, step: np.ndarray, y: np.ndarray
+) -> tuple[np.ndarray, str]:
+    """Apply the one-secant TS-BFGS update used by Sella 2.3.2."""
+
+    s = np.asarray(step, dtype=float).reshape(-1)
+    yvec = np.asarray(y, dtype=float).reshape(-1)
+    base = 0.5 * (np.asarray(hessian, dtype=float) + np.asarray(hessian, dtype=float).T)
+    if float(s @ s) <= 1.0e-24 or float(yvec @ yvec) <= 1.0e-24:
+        return base, "sella_ts_bfgs_skipped_null_secant"
+    eigenvalues, eigenvectors = np.linalg.eigh(base)
+    abs_h_s = eigenvectors @ (np.abs(eigenvalues) * (eigenvectors.T @ s))
+    xvec = float(s @ yvec) * yvec + float(s @ abs_h_s) * abs_h_s
+    denominator = float(xvec @ s)
+    scale = max(float(np.linalg.norm(xvec) * np.linalg.norm(s)), 1.0)
+    if abs(denominator) <= 1.0e-14 * scale:
+        return base, "sella_ts_bfgs_skipped_singular_weight"
+    uvec = xvec / denominator
+    residual = yvec - base @ s
+    updated = (
+        base
+        + np.outer(uvec, residual)
+        + np.outer(residual, uvec)
+        - float(residual @ s) * np.outer(uvec, uvec)
+    )
+    return 0.5 * (updated + updated.T), "sella_ts_bfgs"
+
+
 def sr1_update(hessian: np.ndarray, step: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, str]:
     """Apply a symmetric-rank-one direct-Hessian update."""
 

@@ -18,7 +18,7 @@ from typing import Any, Mapping
 LINK_PROTOCOL_SCHEMA = "matrix.link.optimizer.protocol_manifest.v2"
 LINK_RUNTIME_METHOD_SCHEMA = "matrix.link.runtime_method_manifest.v1"
 LINK_PROTOCOL_ID = "link-sonic-optimizer-v2"
-LINK_PROTOCOL_VERSION = "2.32.0"
+LINK_PROTOCOL_VERSION = "2.34.0"
 LINK_METHOD_MANIFEST_SCHEMA = "matrix.link.method_manifest.v1"
 LINK_METHOD_MANIFEST_DIR = "config/link_optimizer_method_manifests"
 
@@ -135,6 +135,15 @@ def _validate_link_optimizer_protocol(payload: Mapping[str, Any]) -> None:
         raise RuntimeError("LINK convergence contract differs from the confirmed frozen contract")
     if payload.get("cartesian_trust_region") != {
         "norm": "Kabsch_aligned_cartesian_atomic_RMS_angstrom",
+        "initial_radius_angstrom": 0.2,
+        "minimum_radius_angstrom": 0.0001,
+        "maximum_radius_angstrom": 0.3,
+        "far_geometry_force_metric": "maximum_projected_cartesian_force",
+        "far_geometry_gradient_scaling": (
+            "initial_radius_divided_by_square_root_of_max_force_over_"
+            "convergence_threshold"
+        ),
+        "far_geometry_gradient_scaling_scope": "minimum_only_above_force_threshold",
         "realization": "authoritative_nonlinear_backtransform_at_every_boundary_iteration",
         "boundary_solver": (
             "Wilson_tangent_seeded_exact_nonlinear_safeguarded_bracketed_scalar_root_search"
@@ -288,10 +297,15 @@ def _validate_link_optimizer_protocol(payload: Mapping[str, Any]) -> None:
             "targeted_symmetric_multisecant_not_final_exact_Hessian_two_analytic_"
             "gradient_probes_per_independent_audited_mode"
         ),
-        "far_from_minimum_update": "damped_BFGS",
+        "first_step_update": "damped_BFGS_after_RFO_line_search",
         "near_minimum_update": (
             "full_damped_BFGS_minimum_GDV_D2CorX_method_4_"
             "multipoint_MSP_Bofill_transition_state"
+        ),
+        "minimum_update_default": "auto_resolves_to_damped_BFGS",
+        "minimum_experimental_updates": ["bfgs", "bofill", "bfgs_bofill", "sr1"],
+        "bfgs_bofill_switch": (
+            "pure_BFGS_when_sTy_at_least_0.2_sTHs_else_secant_ratio_weighted_blend"
         ),
         "minimum_BFGS_base": (
             "stored_Hessian_or_ephemeral_positive_step_model_if_"
@@ -388,9 +402,9 @@ def _validate_link_optimizer_protocol(payload: Mapping[str, Any]) -> None:
     gdiis = payload.get("gdiis", {})
     if gdiis != {
         "enabled_for": ["minimum"],
-        "start_after_iterations": 3,
+        "start_after_iterations": 2,
         "history_length": 6,
-        "minimum_accepted_stable_points": 3,
+        "minimum_accepted_stable_points": 2,
         "max_condition": 5000.0,
         "max_coefficient": 2.0,
         "residual": (
@@ -471,19 +485,13 @@ def _validate_link_optimizer_protocol(payload: Mapping[str, Any]) -> None:
         "molecule_specific_rules": False,
     }:
         raise RuntimeError("LINK chart-lifecycle contract differs from the frozen contract")
-    if payload.get("far_from_minimum") != {
-        "criterion": (
-            "minimum_and_projected_force_above_10x_threshold_and_"
-            "unrestricted_metric_step_above_2x_trust_radius"
-        ),
-        "step": "single_full_metric_Cauchy_trial",
-        "hessian_update": "damped_bfgs_only",
-        "bofill": "disabled",
-        "gdiis": "enabled",
-        "line_search": "forbidden",
-        "trial_evaluations": "one",
+    if payload.get("minimum_step_sequence") != {
+        "first_step": "Berny_RFO_with_up_to_three_line_search_halvings",
+        "second_step": "GDIIS_candidate_checked_against_trust_restricted_Cauchy_floor",
+        "later_steps": "controlled_GDIIS_with_regularized_model_safeguard",
+        "cauchy_role": "second_iteration_GDIIS_control_only",
     }:
-        raise RuntimeError("LINK far-from-minimum protocol differs from the frozen contract")
+        raise RuntimeError("LINK minimum-step sequence differs from the frozen contract")
     if payload.get("energy_only_gradient") != {
         "coordinate_space": "SONIC",
         "backend_request": "energy_only_without_gradient_or_hessian",
@@ -527,7 +535,8 @@ def _validate_link_optimizer_protocol(payload: Mapping[str, Any]) -> None:
             "LINK energy-only gradient contract differs from the confirmed frozen contract"
         )
     if payload.get("trial_contract") != {
-        "ordinary_step_QM_trials_per_optimizer_iteration": 1,
+        "ordinary_step_QM_trials_per_optimizer_iteration": "one_after_first_iteration",
+        "first_minimum_step_QM_trials": "one_plus_up_to_three_backtracking_trials",
         "analytic_trial_properties": ["energy", "gradient"],
         "accepted_analytic_trial": (
             "reuse_energy_and_gradient_without_duplicate_backend_call"
@@ -548,10 +557,9 @@ def _validate_link_optimizer_protocol(payload: Mapping[str, Any]) -> None:
             "minimum_model_failure_or_backend_geometry_failure_only_no_transition_state_"
             "model_ratio_rejection"
         ),
-        "in_cycle_geometric_backtracking": False,
-        "far_from_minimum_trial": (
-            "one_full_metric_Cauchy_QM_trial_without_line_search"
-        ),
+        "in_cycle_geometric_backtracking": "first_minimum_step_only",
+        "first_step_trial": "Berny_RFO_proposal_with_initial_line_search",
+        "second_step_trial": "GDIIS_proposal_with_Cauchy_model_floor",
     }:
         raise RuntimeError("LINK trial contract differs from the confirmed frozen contract")
     if payload.get("backend_contract") != {
@@ -643,6 +651,21 @@ def runtime_method_payload(
             "convergence_profile": str(
                 getattr(optimizer_settings, "convergence_profile")
             ),
+            "trust_radius_angstrom": float(
+                getattr(optimizer_settings, "trust_radius")
+            ),
+            "minimum_trust_radius_angstrom": float(
+                getattr(optimizer_settings, "min_trust_radius")
+            ),
+            "maximum_trust_radius_angstrom": float(
+                getattr(optimizer_settings, "max_trust_radius")
+            ),
+            "max_force_tolerance_hartree_per_bohr": float(
+                getattr(optimizer_settings, "max_force_tolerance")
+            ),
+            "rms_force_tolerance_hartree_per_bohr": float(
+                getattr(optimizer_settings, "rms_force_tolerance")
+            ),
             "initial_hessian_model": str(
                 getattr(optimizer_settings, "initial_hessian_model")
             ),
@@ -654,6 +677,9 @@ def runtime_method_payload(
             ),
             "gdiis_max_coefficient": float(
                 getattr(optimizer_settings, "gdiis_max_coefficient")
+            ),
+            "line_search_reductions": int(
+                getattr(optimizer_settings, "line_search_reductions")
             ),
             "compute_final_hessian": bool(
                 getattr(optimizer_settings, "compute_final_hessian")
@@ -699,6 +725,30 @@ def runtime_method_payload(
             "stationary_point": str(stationary_point),
             "charge": charge,
             "multiplicity": multiplicity,
+            "route": (
+                "" if backend is None else str(getattr(backend, "route", ""))
+            ),
+            "processors": (
+                None if backend is None else int(getattr(backend, "processors", 1))
+            ),
+            "memory_gb": (
+                None if backend is None else getattr(backend, "memory_gb", None)
+            ),
+            "reuse_density_projection": (
+                False
+                if backend is None
+                else bool(getattr(backend, "reuse_density_projection", False))
+            ),
+            "gaussian_nosymm_authorized": (
+                False
+                if backend is None
+                else bool(getattr(backend, "gaussian_nosymm_authorized", False))
+            ),
+            "pyfock_initial_guess": (
+                None
+                if backend is None
+                else str(getattr(backend, "pyfock_initial_guess", "core"))
+            ),
             "external_engine_command_declared": bool(str(engine_command).strip()),
         },
         "backend_specific_optimizer_patch": False,
@@ -709,34 +759,33 @@ def validate_runtime_optimizer_settings(settings: object) -> None:
     """Reject invocation-level changes to confirmed protocol invariants."""
 
     expected = {
-        "far_from_minimum_force_factor": 10.0,
-        "far_from_minimum_displacement_factor": 2.0,
         "fd_two_sided_switch_force": 7.0e-4,
-        "hessian_update": "auto",
         "adaptive_fd_mode": True,
         "fd_initial_class_threshold_fraction": 0.10,
         "fd_class_threshold_release_factor": 10.0,
         "fd_class_screen_audit_interval": 3,
-        "enable_gdiis": True,
-        "gdiis_start": 3,
-        "gdiis_history": 6,
         "gdiis_max_condition": 5.0e3,
         "gdiis_max_coefficient": 2.0,
         "symmetrize_analytic_gradients": True,
-        "line_search_reductions": 0,
         "sparse_hessian_updates": False,
     }
     initial_hessian_model = str(getattr(settings, "initial_hessian_model", "")).strip().lower()
     if initial_hessian_model not in {
         "lindh_swart_special",
+        "berny",
+        "almloef",
         "hf_sto3g_fd",
         "lda_sto3g_fd",
         "gfn2_xtb",
     }:
         raise ValueError(
-            "LINK initial_hessian_model must be 'lindh_swart_special', 'hf_sto3g_fd', "
-            "'lda_sto3g_fd' or 'gfn2_xtb'"
+            "LINK initial_hessian_model must be 'lindh_swart_special', 'berny', "
+            "'almloef', 'hf_sto3g_fd', 'lda_sto3g_fd' or 'gfn2_xtb'"
         )
+    if str(getattr(settings, "hessian_update", "")).strip().lower() not in {
+        "auto", "bfgs", "bofill", "bfgs_bofill", "sella_ts_bfgs", "sr1"
+    }:
+        raise ValueError("unsupported LINK Hessian-update policy")
     stencil_policy = str(getattr(settings, "fd_stencil_policy", ""))
     stencil_expected = {
         "adaptive_two_sided": {
@@ -785,6 +834,8 @@ def validate_method_manifest_collection(directory: Path | str) -> tuple[dict[str
     if not paths:
         raise RuntimeError(f"no LINK method manifests found in {root}")
     required = {
+        "gaussian-pbe0-def2svp-d3bj-analytic",
+        "pyfock-r2scan-def2svp-analytic",
         "xtb-gfn2-analytic",
         "xtb-gfn2-energy-only",
         "orca-runtime-analytic",
@@ -849,6 +900,74 @@ def validate_method_manifest_collection(directory: Path | str) -> tuple[dict[str
             if mismatches:
                 raise RuntimeError(
                     f"xTB energy-only profile differs from the frozen contract: {mismatches}"
+                )
+        if payload.get("method_id") == "gaussian-pbe0-def2svp-d3bj-analytic":
+            expected_gaussian = {
+                "program": "Gaussian",
+                "method": "PBE0-D3BJ",
+                "basis": "def2-SVP",
+                "gradient_mode": "analytic",
+                "energy_gradient_transport": "gaussian_checkpoint_fchk_float64",
+                "text_derivative_fallback_allowed_in_qualified_campaign": False,
+                "density_hamiltonian_projection_extrapolation": (
+                    "native_cross_basis_projection_then_fixed_ao_binary_float64_"
+                    "density_fock_extrapolation"
+                ),
+                "density_hamiltonian_projection_default": True,
+                "electronic_accuracy_protocol": (
+                    "first_point_scf_1e-6_finegrid_then_scf_1e-8_ultrafinegrid"
+                ),
+                "density_hamiltonian_projection_ablation": (
+                    "paired_off_vs_joint_on_equal_geometry_method_threads_"
+                    "memory_total_wall_time"
+                ),
+                "gaussian_symmetry_keyword": "NoSymm",
+                "gaussian_internal_coordinates": (
+                    "none_LINK_receives_only_cartesian_energy_and_gradient"
+                ),
+            }
+            mismatches = {
+                key: {"required": value, "received": payload.get(key)}
+                for key, value in expected_gaussian.items()
+                if payload.get(key) != value
+            }
+            if mismatches:
+                raise RuntimeError(
+                    "Gaussian publication profile differs from the frozen contract: "
+                    f"{mismatches}"
+                )
+        if payload.get("method_id") == "pyfock-r2scan-def2svp-analytic":
+            expected_pyfock = {
+                "program": "PyFock",
+                "method": "r2SCAN",
+                "basis": "def2-SVP",
+                "gradient_mode": "analytic",
+                "energy_gradient_transport": "in_process_numpy_float64",
+                "initial_scf_state": (
+                    "independently_converged_LDA_STO_3G_then_cross_basis_projection"
+                ),
+                "density_hamiltonian_projection_extrapolation": (
+                    "required_joint_density_and_fock"
+                ),
+                "projection_contract": (
+                    "native_cross_overlap_or_backend_native_projection"
+                ),
+                "extrapolation_contract": (
+                    "linear_geometry_history_with_psd_and_electron_count_audit"
+                ),
+                "history_length": 4,
+                "scf_convergence": 1.0e-7,
+                "scf_max_iterations": 100,
+            }
+            mismatches = {
+                key: {"required": value, "received": payload.get(key)}
+                for key, value in expected_pyfock.items()
+                if payload.get(key) != value
+            }
+            if mismatches:
+                raise RuntimeError(
+                    "PyFock publication profile differs from the frozen contract: "
+                    f"{mismatches}"
                 )
         payloads.append(dict(payload))
     present = {str(payload.get("method_id")) for payload in payloads}

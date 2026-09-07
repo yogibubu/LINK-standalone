@@ -1,7 +1,7 @@
 {
   "schema": "matrix.link.optimizer.protocol_manifest.v2",
   "protocol_id": "link-sonic-optimizer-v2",
-  "manifest_version": "2.32.0",
+  "manifest_version": "2.34.0",
   "status": "frozen",
   "scope": "LINK minimum and transition-state geometry optimization",
   "symmetry_contract": {
@@ -68,6 +68,12 @@
   },
   "cartesian_trust_region": {
     "norm": "Kabsch_aligned_cartesian_atomic_RMS_angstrom",
+    "initial_radius_angstrom": 0.2,
+    "minimum_radius_angstrom": 0.0001,
+    "maximum_radius_angstrom": 0.3,
+    "far_geometry_force_metric": "maximum_projected_cartesian_force",
+    "far_geometry_gradient_scaling": "initial_radius_divided_by_square_root_of_max_force_over_convergence_threshold",
+    "far_geometry_gradient_scaling_scope": "minimum_only_above_force_threshold",
     "realization": "authoritative_nonlinear_backtransform_at_every_boundary_iteration",
     "boundary_solver": "Wilson_tangent_seeded_exact_nonlinear_safeguarded_bracketed_scalar_root_search",
     "coverage": [
@@ -117,8 +123,11 @@
     "transition_mode_tracking": "diagnostic_overlap_only_never_changes_GDV_first_ordered_mode",
     "transition_state_index_policy": "observe_and_preserve_any_raw_Hessian_index_DXRFO_maximizes_first_ordered_mode_and_uses_bounded_downhill_steps_for_additional_negative_modes",
     "transition_state_index_refresh": "targeted_symmetric_multisecant_not_final_exact_Hessian_two_analytic_gradient_probes_per_independent_audited_mode",
-    "far_from_minimum_update": "damped_BFGS",
+    "first_step_update": "damped_BFGS_after_RFO_line_search",
     "near_minimum_update": "full_damped_BFGS_minimum_GDV_D2CorX_method_4_multipoint_MSP_Bofill_transition_state",
+    "minimum_update_default": "auto_resolves_to_damped_BFGS",
+    "minimum_experimental_updates": ["bfgs", "bofill", "bfgs_bofill", "sr1"],
+    "bfgs_bofill_switch": "pure_BFGS_when_sTy_at_least_0.2_sTHs_else_secant_ratio_weighted_blend",
     "minimum_BFGS_base": "stored_Hessian_or_ephemeral_positive_step_model_if_full_metric_generalized_spectrum_is_not_numerically_positive_definite",
     "secant_informativity_gate": "GDV_D2CorX_RMax_0.6_RMin_4x_RMS_force_tolerance_GrdErr_1e-6_immediate_previous_RMax_exempt",
     "rejected_transition_state_secant": "none_DXRFO_accepts_every_finite_valid_evaluated_geometry_without_model_ratio_rejection",
@@ -132,9 +141,9 @@
   },
   "gdiis": {
     "enabled_for": ["minimum"],
-    "start_after_iterations": 3,
+    "start_after_iterations": 2,
     "history_length": 6,
-    "minimum_accepted_stable_points": 3,
+    "minimum_accepted_stable_points": 2,
     "max_condition": 5000.0,
     "max_coefficient": 2.0,
     "residual": "minus_ephemeral_full_metric_conditioned_Hessian_inverse_times_gradient",
@@ -181,14 +190,11 @@
     "cache_contract": "chart_epoch_scoped",
     "molecule_specific_rules": false
   },
-  "far_from_minimum": {
-    "criterion": "minimum_and_projected_force_above_10x_threshold_and_unrestricted_metric_step_above_2x_trust_radius",
-    "step": "single_full_metric_Cauchy_trial",
-    "hessian_update": "damped_bfgs_only",
-    "bofill": "disabled",
-    "gdiis": "enabled",
-    "line_search": "forbidden",
-    "trial_evaluations": "one"
+  "minimum_step_sequence": {
+    "first_step": "Berny_RFO_with_up_to_three_line_search_halvings",
+    "second_step": "GDIIS_candidate_checked_against_trust_restricted_Cauchy_floor",
+    "later_steps": "controlled_GDIIS_with_regularized_model_safeguard",
+    "cauchy_role": "second_iteration_GDIIS_control_only"
   },
   "energy_only_gradient": {
     "coordinate_space": "SONIC",
@@ -260,7 +266,8 @@
     "backend_identity_may_select_accelerator": false
   },
   "trial_contract": {
-    "ordinary_step_QM_trials_per_optimizer_iteration": 1,
+    "ordinary_step_QM_trials_per_optimizer_iteration": "one_after_first_iteration",
+    "first_minimum_step_QM_trials": "one_plus_up_to_three_backtracking_trials",
     "analytic_trial_properties": ["energy", "gradient"],
     "accepted_analytic_trial": "reuse_energy_and_gradient_without_duplicate_backend_call",
     "energy_converged_minimum_trial": "accept_even_when_model_ratio_is_poor_and_contract_radius_if_ratio_is_below_shrink_threshold",
@@ -268,8 +275,9 @@
     "accepted_energy_only_trial": "finite_difference_gradient_only_at_accepted_geometry",
     "transition_state_acceptance": "GDV_DXRFO_accept_every_finite_valid_evaluated_geometry_and_keep_raw_actual_over_predicted_ratio_diagnostic_with_default_TS_UpTrus_false",
     "rejected_trial": "minimum_model_failure_or_backend_geometry_failure_only_no_transition_state_model_ratio_rejection",
-    "in_cycle_geometric_backtracking": false,
-    "far_from_minimum_trial": "one_full_metric_Cauchy_QM_trial_without_line_search"
+    "in_cycle_geometric_backtracking": "first_minimum_step_only",
+    "first_step_trial": "Berny_RFO_proposal_with_initial_line_search",
+    "second_step_trial": "GDIIS_proposal_with_Cauchy_model_floor"
   },
   "backend_contract": {
     "optimizer_algorithm": "identical_for_all_QM_backends",

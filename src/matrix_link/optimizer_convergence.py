@@ -125,6 +125,33 @@ def gdv_transition_state_prospective_convergence(
     )
 
 
+def gaussian_minimum_prospective_convergence(
+    settings: OptimizerConvergenceSettings,
+    internal_gradient: np.ndarray,
+    proposed_cartesian_step_bohr: np.ndarray,
+) -> dict[str, bool] | None:
+    """Berny minimum stopping check before evaluating the proposed point."""
+    if settings.stationary_point != "minimum":
+        return None
+    gradient = np.asarray(internal_gradient, dtype=float).reshape(-1)
+    step = np.asarray(proposed_cartesian_step_bohr, dtype=float).reshape(-1)
+    if not (
+        gradient.size
+        and step.size
+        and np.all(np.isfinite(gradient))
+        and np.all(np.isfinite(step))
+    ):
+        return None
+    return {
+        "energy": True,
+        "max_force": float(np.max(np.abs(gradient))) <= settings.max_force_tolerance,
+        "rms_force": rms(gradient) <= settings.rms_force_tolerance,
+        "max_displacement": float(np.max(np.abs(step)))
+        <= settings.max_displacement_tolerance,
+        "rms_displacement": rms(step) <= settings.rms_displacement_tolerance,
+    }
+
+
 def convergence_gradient(
     evaluation: OptimizerEvaluationLike,
     internal_gradient: np.ndarray,

@@ -44,6 +44,8 @@ class AcyclicTorsionSpec:
     atoms: tuple[int, int, int, int]
     coefficient: float
     moving_atoms: tuple[int, ...]
+    counter_moving_atoms: tuple[int, ...] = ()
+    period_radian: float = 2.0 * np.pi
 
 
 @dataclass(frozen=True)
@@ -527,6 +529,9 @@ def ring_puckering_block_specs(
         )
         if len(atoms) < 4:
             continue
+        aromatic_atoms = frozenset(int(atom) for atom in getattr(definition, "aromatic_atoms", ()))
+        if aromatic_atoms and set(atoms).issubset(aromatic_atoms):
+            continue
         primitive_ids = tuple(
             sorted(
                 (primitive.identifier for primitive in typed_primitives),
@@ -653,7 +658,9 @@ def direct_acyclic_torsion_prediction(
         for spec in torsions:
             values = values_at(coords)
             current_error = _periodic_difference(
-                target[spec.coordinate_index], values[spec.coordinate_index]
+                target[spec.coordinate_index],
+                values[spec.coordinate_index],
+                period=spec.period_radian,
             )
             if abs(current_error) <= 1.0e-11:
                 continue
@@ -713,6 +720,7 @@ def direct_acyclic_torsion_step(
         current_error = _periodic_difference(
             target[spec.coordinate_index],
             values[spec.coordinate_index],
+            period=spec.period_radian,
         )
         trial = _rotate_acyclic_torsion(realized, spec, current_error)
         if trial is None:
@@ -850,6 +858,7 @@ def direct_rigid_soft_step(
             _periodic_difference(
                 effective_target[spec.coordinate_index],
                 torsion_values[spec.coordinate_index],
+                period=spec.period_radian,
             ),
         )
         if trial is None:
@@ -914,16 +923,36 @@ def _rotate_acyclic_torsion(
         return None
     axis /= axis_norm
     moving = np.asarray(spec.moving_atoms, dtype=int)
-    # With row-vector Rodrigues rotations around j->k, the component
-    # containing atom l increases D(i,j,k,l); rotating the opposite component
-    # has the opposite orientation.
+    counter = np.asarray(spec.counter_moving_atoms, dtype=int)
+    # A bridge torsion can be realized by rotating either graph component.
+    # Rotating only the side containing atom l can move almost the entire
+    # molecule when the opposite side is a methyl group.  Split the relative
+    # rotation between both components in inverse proportion to their axial
+    # moments.  This is the minimum-displacement rigid realization and is the
+    # finite counterpart of the Wilson pseudoinverse tangent.  A fixed atom
+    # leaves ``counter_moving_atoms`` empty and retains the one-sided path.
+    moving_fraction, counter_fraction = _torsion_rotation_fractions(
+        coords,
+        spec,
+        axis=axis,
+        origin=coords[j],
+    )
     orientation = 1.0 if spec.atoms[3] - 1 in spec.moving_atoms else -1.0
     physical_delta = orientation * float(coordinate_error) / spec.coefficient
     trial = coords.copy()
     centered = trial[moving] - coords[j]
     trial[moving] = (
-        centered @ rotation_matrix_from_vector(physical_delta * axis) + coords[j]
+        centered
+        @ rotation_matrix_from_vector(moving_fraction * physical_delta * axis)
+        + coords[j]
     )
+    if counter.size:
+        centered = trial[counter] - coords[j]
+        trial[counter] = (
+            centered
+            @ rotation_matrix_from_vector(-counter_fraction * physical_delta * axis)
+            + coords[j]
+        )
     return trial
 
 
@@ -948,7 +977,13 @@ def acyclic_torsion_cartesian_tangent(
         return None
     axis /= axis_norm
     orientation = 1.0 if spec.atoms[3] - 1 in spec.moving_atoms else -1.0
-    scale = orientation / spec.coefficient
+    moving_fraction, counter_fraction = _torsion_rotation_fractions(
+        coords,
+        spec,
+        axis=axis,
+        origin=coords[j],
+    )
+    scale = orientation * moving_fraction / spec.coefficient
     skew = np.asarray(
         [
             [0.0, -axis[2], axis[1]],
@@ -960,7 +995,40 @@ def acyclic_torsion_cartesian_tangent(
     displacement = np.zeros_like(coords)
     moving = np.asarray(spec.moving_atoms, dtype=int)
     displacement[moving] = (coords[moving] - coords[j]) @ (-skew) * scale
+    counter = np.asarray(spec.counter_moving_atoms, dtype=int)
+    if counter.size:
+        counter_scale = -orientation * counter_fraction / spec.coefficient
+        displacement[counter] = (
+            (coords[counter] - coords[j]) @ (-skew) * counter_scale
+        )
     return displacement.reshape(-1)
+
+
+def _torsion_rotation_fractions(
+    coordinates_angstrom: np.ndarray,
+    spec: AcyclicTorsionSpec,
+    *,
+    axis: np.ndarray,
+    origin: np.ndarray,
+) -> tuple[float, float]:
+    """Return the minimum-displacement split of one relative rotation."""
+
+    if not spec.counter_moving_atoms:
+        return 1.0, 0.0
+
+    coords = np.asarray(coordinates_angstrom, dtype=float)
+
+    def axial_moment(indices: tuple[int, ...]) -> float:
+        offsets = coords[np.asarray(indices, dtype=int)] - origin
+        perpendicular = offsets - np.outer(offsets @ axis, axis)
+        return float(np.sum(perpendicular * perpendicular))
+
+    moving_moment = axial_moment(spec.moving_atoms)
+    counter_moment = axial_moment(spec.counter_moving_atoms)
+    total = moving_moment + counter_moment
+    if not np.isfinite(total) or total <= 1.0e-20:
+        return 0.5, 0.5
+    return counter_moment / total, moving_moment / total
 
 
 def acyclic_torsion_specs(
@@ -978,6 +1046,11 @@ def acyclic_torsion_specs(
                 adjacency[left].add(right)
                 adjacency[right].add(left)
     fixed = set(int(item) for item in fixed_atom_indices)
+    periodicity_by_identifier = {
+        str(estimate.coordinate_identifier): max(int(estimate.periodicity), 1)
+        for estimate in definition.periodic_coordinate_estimates
+        if str(estimate.coordinate_domain).strip().upper() == "PERIODIC_2PI"
+    }
     specs: list[AcyclicTorsionSpec] = []
     for index, gic in enumerate(definition.gics):
         coefficients = gic.coefficients or ((gic.primitive_id, 1.0),)
@@ -1003,10 +1076,14 @@ def acyclic_torsion_specs(
         fourth = primitive.atoms[3] - 1
         moving = component_k if fourth in component_k else component_j
         alternate = component_j if moving is component_k else component_k
+        counter_moving: set[int] = set(alternate)
         if fixed.intersection(moving):
             if fixed.intersection(alternate):
                 continue
             moving = alternate
+            counter_moving = set()
+        elif fixed.intersection(alternate):
+            counter_moving = set()
         specs.append(
             AcyclicTorsionSpec(
                 coordinate_index=index,
@@ -1014,6 +1091,12 @@ def acyclic_torsion_specs(
                 atoms=tuple(int(atom) for atom in primitive.atoms),  # type: ignore[arg-type]
                 coefficient=coefficient,
                 moving_atoms=tuple(sorted(moving)),
+                counter_moving_atoms=tuple(sorted(counter_moving)),
+                period_radian=(
+                    2.0
+                    * np.pi
+                    / periodicity_by_identifier.get(str(gic.identifier), 1)
+                ),
             )
         )
     return tuple(specs)
@@ -1069,10 +1152,14 @@ def _component_without_edge(
     return seen
 
 
-def _periodic_difference(target: float, value: float) -> float:
+def _periodic_difference(
+    target: float,
+    value: float,
+    period: float = 2.0 * np.pi,
+) -> float:
     from .periodic import gdv_match_dihedral_phase
 
-    return gdv_match_dihedral_phase(target, value) - float(value)
+    return gdv_match_dihedral_phase(target, value, period) - float(value)
 
 
 def _coordinate_residual(
@@ -1082,13 +1169,23 @@ def _coordinate_residual(
 ) -> np.ndarray:
     residual = np.asarray(target, dtype=float) - np.asarray(values, dtype=float)
     primitive_by_id = {item.identifier: item for item in definition.primitives}
+    periodicity_by_identifier = {
+        str(estimate.coordinate_identifier): max(int(estimate.periodicity), 1)
+        for estimate in definition.periodic_coordinate_estimates
+        if str(estimate.coordinate_domain).strip().upper() == "PERIODIC_2PI"
+    }
     for index, gic in enumerate(definition.gics):
         coefficients = gic.coefficients or ((gic.primitive_id, 1.0),)
         if len(coefficients) != 1:
             continue
         primitive = primitive_by_id.get(coefficients[0][0])
         if primitive is not None and primitive.function == "D":
-            residual[index] = _periodic_difference(target[index], values[index])
+            period = 2.0 * np.pi / periodicity_by_identifier.get(
+                str(gic.identifier), 1
+            )
+            residual[index] = _periodic_difference(
+                target[index], values[index], period=period
+            )
     return residual
 
 
