@@ -4,8 +4,8 @@
 
 The [BDPCS3 source bundle](standalone/) includes the HBF1 correction and
 weighted IS1 reconstruction from LINK. It exports
-\`refine_bdpcs3_hbf1(atoms, coordinates_angstrom)\` for a converged DPCS3
-geometry and \`run_optimization_input(input_deck, run_dir=..., apply_bdpcs3=True)\`
+`refine_bdpcs3_hbf1(atoms, coordinates_angstrom)` for a converged DPCS3
+geometry and `run_optimization_input(input_deck, run_dir=..., apply_bdpcs3=True)`
 for a combined calculation. The combined workflow writes the electronic
 DPCS3 endpoint and the corrected BDPCS3 XYZ as separate files.
 
