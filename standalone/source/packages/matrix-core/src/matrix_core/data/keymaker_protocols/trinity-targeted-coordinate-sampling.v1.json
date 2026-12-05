@@ -1,0 +1,49 @@
+{
+  "schema": "matrix.keymaker.protocol_manifest.v1",
+  "protocol_id": "trinity-targeted-coordinate-sampling.v1",
+  "manifest_version": "1.0.0",
+  "status": "approved",
+  "owner_operation": "trinity",
+  "entrypoint": "KEYMAKER",
+  "title": "Target-level radial acquisition in physical and quadraticized coordinates",
+  "summary": "Choose the radial interval from the highest target state and plan a finite number of points before fitting.",
+  "calculation_protocol": "spectroscopy.variational.v1",
+  "aliases": [],
+  "dependencies": [
+    "dvr-sparse-analytic-fit.v1"
+  ],
+  "routes": [],
+  "inputs": [
+    {
+      "name": "harmonic_cubic_reference_and_highest_target",
+      "schema": "matrix.trinity.targeted_sampling_request.v1",
+      "required": true
+    }
+  ],
+  "outputs": [
+    {
+      "name": "finite_geometry_plan",
+      "schema": "xh.targeted_radial_acquisition.v1",
+      "required": true
+    }
+  ],
+  "gates": [
+    "Freeze the largest requested vibrational quantum number before inspecting calculated or experimental bands.",
+    "Use the harmonic mass and curvature for the energy scale and the existing cubic for a Morse planning envelope. No fitted potential guides acquisition.",
+    "Use tail probability 1e-8 and one guard level. Choose endpoints from the analytic envelope; verify grid and boundary convergence on the final interpolant.",
+    "Compare sampling designs on identical endpoints, using the same interpolation, derivatives, mass, kinetic operator and reference states.",
+    "The fixed stretching default is inverse-distance spacing, selected from the HF maximum representation error across v=1..5. Quadraticized spacing is an explicit supported alternative; both six-point HF designs pass 0.2 cm-1.",
+    "Six stretching radii comprise the reference, two compressed points and three elongated points. Coordinate maps set interior placement; no extrapolation or inverse-map scaling.",
+    "Preserve K2/K3/K4 and the residual force at the reference. A C4 piecewise degree-six inverse-distance interpolant uses acquired energies and gradients.",
+    "For periodic variables cover the complete period with unique phase points; local sine maps are branchwise.",
+    "Convert any physical kinetic metric with its actual Jacobian if the wavefunction coordinate is transformed.",
+    "Electronic and vibrational qualification are separate: point planning alone does not certify a fitted surface or spectrum."
+  ],
+  "implementation": {
+    "owner_api": "matrix_trinity.spectroscopic_sampling",
+    "action": "plan_stretch_sampling"
+  },
+  "coordinate_policy": "Pure local bond distances, homogeneous bends or periodic coordinates; no mixing of different primitive families.",
+  "backend_policy": "Reuse matching points at each level. Energies are provided by the caller's qualified revDSD and coupled-cluster evaluators.",
+  "change_policy": "new_version_and_explicit_approval"
+}

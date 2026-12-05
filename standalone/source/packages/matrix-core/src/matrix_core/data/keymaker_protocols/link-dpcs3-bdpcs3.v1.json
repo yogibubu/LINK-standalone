@@ -1,0 +1,38 @@
+{
+  "schema": "matrix.keymaker.protocol_manifest.v1",
+  "protocol_id": "link-dpcs3-bdpcs3.v1",
+  "manifest_version": "1.0.0",
+  "status": "approved",
+  "owner_operation": "link",
+  "entrypoint": "KEYMAKER",
+  "title": "LINK DPCS3 optimization followed by HBF1/weighted IS1",
+  "summary": "Optimize a gas-phase ground-state DPCS3 structure with LINK and preserve its electronic endpoint alongside the bond-corrected BDPCS3 geometry.",
+  "calculation_protocol": "optimization.dpcs3_bdpcs3.v1",
+  "aliases": ["dpcs3_bdpcs3"],
+  "dependencies": [],
+  "routes": [
+    {"menu": "exploitation", "action": "link.dpcs3_bdpcs3", "option_equals": {}}
+  ],
+  "inputs": [
+    {"name": "request", "schema": "matrix.link.dpcs3_bdpcs3_request.v1", "required": true},
+    {"name": "input_deck", "schema": "matrix.link.optimization_input_deck", "required": true}
+  ],
+  "outputs": [
+    {"name": "report", "schema": "matrix.link.dpcs3_bdpcs3_result.v1", "required": true},
+    {"name": "dpcs3_xyz", "schema": "xyz", "required": false},
+    {"name": "bdpcs3_xyz", "schema": "xyz", "required": false}
+  ],
+  "gates": [
+    "Bind the gas-phase ground-state electronic calculation to revDSD-PBEP86-D3(BJ) and the bundled 3F12- basis.",
+    "Apply HBF1 and weighted IS1 only to the converged final geometry selected by LINK.",
+    "Preserve the electronic DPCS3 geometry and its observables. Write the BDPCS3 geometry separately.",
+    "Report unconverged optimizations and failed reconstructions without publishing a corrected geometry for that run."
+  ],
+  "implementation": {
+    "owner_api": "matrix_link.bdpcs3",
+    "action": "run_dpcs3_bdpcs3_request"
+  },
+  "coordinate_policy": "Use the requested LINK optimization chart and preserve atom order and handedness in the subsequent weighted IS1 Cartesian reconstruction.",
+  "backend_policy": "The Gaussian-compatible backend supplies DPCS3 electronic energies and gradients. LINK owns both geometry optimization and the HBF1/weighted IS1 correction. The correction performs no electronic evaluations.",
+  "change_policy": "new_version_and_explicit_approval"
+}

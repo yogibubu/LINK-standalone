@@ -1,0 +1,29 @@
+{
+  "schema": "matrix.keymaker.protocol_manifest.v1",
+  "protocol_id": "zaff-contact-field.v2",
+  "manifest_version": "2.0.0",
+  "status": "approved",
+  "owner_operation": "architect",
+  "entrypoint": "KEYMAKER",
+  "title": "Coverage-preserving adaptive contact-field validation",
+  "summary": "Plan authorized transfers of the largest failing complete energy/gradient blocks to training, preserving declared validation coverage and the separate complete-field capture gate.",
+  "calculation_protocol": "field.fit.v1",
+  "aliases": ["zaff_contact_field_adaptive"],
+  "dependencies": ["zaff-contact-field.v1"],
+  "routes": [],
+  "inputs": [{"name": "request", "schema": "matrix.architect.adaptive_validation_request.v1", "required": true}],
+  "outputs": [{"name": "receipt", "schema": "matrix.architect.validation_transfer_receipt.v1", "required": true}],
+  "gates": [
+    "Explicit authorization, unchanged model and complete electronic-observation fingerprints",
+    "Initial finite geometric design and declared minimum total, channel, radial and orientation coverage",
+    "Rank failing geometries by the maximum normalized energy/projected-gradient error; transfer complete blocks within a finite budget",
+    "Never transfer a point if its removal exhausts required validation coverage; never discard failed data",
+    "After every transfer refit and recheck all training and remaining validation blocks at 1e-4 atomic-unit tolerances",
+    "Record initial, transferred and remaining identities as adaptive validation, not a blind test",
+    "This planner cannot qualify a field or authorize capture; the complete scalar field and electronic domain require separate qualification"
+  ],
+  "implementation": {"owner_api": "matrix_architect.adaptive_validation", "action": "run_validation_transfer"},
+  "coordinate_policy": "Frozen chemical contact membership and geometric coverage strata; no coordinate selection based on validation errors.",
+  "backend_policy": "Saved observations on a declared compute host; no new electronic calculation, no source overwrite and no automatic acquisition.",
+  "change_policy": "new_version_and_explicit_approval"
+}

@@ -1,0 +1,53 @@
+{
+  "schema": "matrix.keymaker.protocol_manifest.v1",
+  "protocol_id": "zaff-single-hole-reference.v1",
+  "manifest_version": "1.0.0",
+  "status": "approved",
+  "owner_operation": "architect",
+  "entrypoint": "KEYMAKER",
+  "title": "Finite electronic-root and force qualification for single-hole references",
+  "summary": "Compare the original determinant with exchanged and diagonal pair polarizations before accepting same-geometry electronic E/G references for a fitted interaction.",
+  "calculation_protocol": "field.fit.v1",
+  "aliases": [
+    "zaff_single_hole_reference"
+  ],
+  "dependencies": [],
+  "routes": [
+    {
+      "menu": "prediction_assignment",
+      "action": "architect.qualify_single_hole_reference",
+      "option_equals": {}
+    }
+  ],
+  "inputs": [
+    {
+      "name": "request",
+      "schema": "matrix.architect.single_hole_reference_request.v1",
+      "required": true
+    }
+  ],
+  "outputs": [
+    {
+      "name": "result",
+      "schema": "matrix.architect.single_hole_reference_result.v1",
+      "required": true
+    }
+  ],
+  "gates": [
+    "Verified declared compute host, immutable source result/checkpoint digests, fixed nuclear geometry and unchanged retained/validation role",
+    "Exact two-orbital three-electron determinant representation; no change of electronic Hamiltonian, active-space correlation level, spin or nuclear symmetry",
+    "The original determinant and orbital rotations pi/4, pi/2 and 3pi/4 are mandatory; symmetry-incompatible mixed guesses are recorded, not silently discarded",
+    "Select the lowest native variational reference in the declared finite comparison; local internal stability alone is insufficient",
+    "Resume each orbital search from its own checkpoint; unchanged qualified endpoint forces are reused",
+    "Require force-qualified endpoint energies and complete gradients, preserved pair evidence and the selected lower reference before export",
+    "Two stationary endpoint stages must agree within 1e-8 hartree and 1e-6 hartree/bohr; unqualified, missing or stale evidence blocks reuse",
+    "The electronic result never qualifies a ZAFF field: all preserved retained and excluded E/G blocks must separately pass the 1e-4 atomic-unit gates before generation or capture"
+  ],
+  "implementation": {
+    "owner_api": "matrix_architect.reference_gate",
+    "action": "run_single_hole_reference_protocol"
+  },
+  "coordinate_policy": "Use only the caller-supplied rigid fragments, isolated degenerate reference and fixed nuclear coordinates; no nuclear geometry or observation role is generated or changed.",
+  "backend_policy": "Delegate same-geometry orbital searches and analytic force qualification to matrix_pyscf.reference_replay on the declared verified compute host; preserve source checkpoints.",
+  "change_policy": "new_version_and_explicit_approval"
+}

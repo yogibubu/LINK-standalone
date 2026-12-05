@@ -1,0 +1,54 @@
+{
+  "schema": "matrix.keymaker.protocol_manifest.v1",
+  "protocol_id": "zaff-contact-field.v1",
+  "manifest_version": "1.0.0",
+  "status": "approved",
+  "owner_operation": "architect",
+  "entrypoint": "KEYMAKER",
+  "title": "Conservative saved-data contact interaction",
+  "summary": "Reconstruct retained contact responses, fit positive reference-preserving extrapolation terms and separately promote a complete qualified field.",
+  "calculation_protocol": "field.fit.v1",
+  "aliases": [
+    "zaff_contact_field"
+  ],
+  "dependencies": [],
+  "routes": [
+    {
+      "menu": "prediction_assignment",
+      "action": "architect.contact_field",
+      "option_equals": {}
+    }
+  ],
+  "inputs": [
+    {
+      "name": "request",
+      "schema": "matrix.architect.contact_field_request.v1",
+      "required": true
+    }
+  ],
+  "outputs": [
+    {
+      "name": "result",
+      "schema": "matrix.architect.contact_field_result.v1",
+      "required": true
+    }
+  ],
+  "gates": [
+    "Frozen model, targets, derivative jets and numerical shape-input hashes; original excluded roles are immutable",
+    "Retained-only interpolation-coordinate selection and supplied electronic-state coherence stencils",
+    "Conservative C2 shell-parent reconstruction; no energy clipping",
+    "Sixth-order reference zeros and C6 radial window with data-defined finite support",
+    "Force-compatible extrapolation prior from retained data only; not an electronic lower-bound theorem",
+    "Energy and directional-derivative tolerances remain 1e-4 in atomic units",
+    "Independent support, retained-neighborhood and global-minimum searches, covariance and derivative checks bind the same potential and implementation",
+    "Fitting alone never promotes a field; the qualify stage requires complete numerical evidence",
+    "Use a smooth nonnegative local deficit response; no constant angular energy offset away from an extrapolation defect"
+  ],
+  "implementation": {
+    "owner_api": "matrix_architect.contact_field_protocol",
+    "action": "run_contact_field_protocol"
+  },
+  "coordinate_policy": "Reuse ORACLE attachment membership and SMITH invariant contact coordinates; never infer new sites or symmetry during fitting or integration.",
+  "backend_policy": "Saved electronic data and declared remote numerical host only; no electronic acquisition or observation-role changes.",
+  "change_policy": "new_version_and_explicit_approval"
+}

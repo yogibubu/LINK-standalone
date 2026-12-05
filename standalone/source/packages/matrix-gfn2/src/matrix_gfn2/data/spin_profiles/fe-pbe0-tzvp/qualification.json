@@ -1,0 +1,759 @@
+{
+  "schema": "matrix.spin.frozen-fit-spin-adapted-validation.v1",
+  "plan": {
+    "schema": "matrix.spin.frozen-fit-spin-adapted-validation-plan.v1",
+    "frozen_fit_sha256": "93300972c31873f45cf56126254c3bc37edb89ed478c7fd3ffd332e3dbc925a0",
+    "coefficients_hartree": [
+      -0.005576163870602167,
+      0.0
+    ],
+    "cases": [
+      {
+        "name": "feII_carbonyl4",
+        "split": "holdout",
+        "ligand": "carbonyl",
+        "oxidation_state": 2,
+        "atoms": [
+          "Fe",
+          "C",
+          "O",
+          "C",
+          "O",
+          "C",
+          "O",
+          "C",
+          "O"
+        ],
+        "coordinates_angstrom": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            1.096965511460289,
+            1.096965511460289,
+            1.096965511460289
+          ],
+          [
+            1.7551448183364624,
+            1.7551448183364624,
+            1.7551448183364624
+          ],
+          [
+            1.096965511460289,
+            -1.096965511460289,
+            -1.096965511460289
+          ],
+          [
+            1.7551448183364624,
+            -1.7551448183364624,
+            -1.7551448183364624
+          ],
+          [
+            -1.096965511460289,
+            1.096965511460289,
+            -1.096965511460289
+          ],
+          [
+            -1.7551448183364624,
+            1.7551448183364624,
+            -1.7551448183364624
+          ],
+          [
+            -1.096965511460289,
+            -1.096965511460289,
+            1.096965511460289
+          ],
+          [
+            -1.7551448183364624,
+            -1.7551448183364624,
+            1.7551448183364624
+          ]
+        ],
+        "charge": 2,
+        "multiplicities": [
+          1,
+          5
+        ]
+      },
+      {
+        "name": "feII_carbonyl6",
+        "split": "holdout",
+        "ligand": "carbonyl",
+        "oxidation_state": 2,
+        "atoms": [
+          "Fe",
+          "C",
+          "O",
+          "C",
+          "O",
+          "C",
+          "O",
+          "C",
+          "O",
+          "C",
+          "O",
+          "C",
+          "O"
+        ],
+        "coordinates_angstrom": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            1.85,
+            0.0,
+            0.0
+          ],
+          [
+            2.99,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            1.85,
+            0.0
+          ],
+          [
+            0.0,
+            2.99,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            1.85
+          ],
+          [
+            0.0,
+            0.0,
+            2.99
+          ],
+          [
+            -1.85,
+            -0.0,
+            -0.0
+          ],
+          [
+            -2.99,
+            -0.0,
+            -0.0
+          ],
+          [
+            -0.0,
+            -1.85,
+            -0.0
+          ],
+          [
+            -0.0,
+            -2.99,
+            -0.0
+          ],
+          [
+            -0.0,
+            -0.0,
+            -1.85
+          ],
+          [
+            -0.0,
+            -0.0,
+            -2.99
+          ]
+        ],
+        "charge": 2,
+        "multiplicities": [
+          1,
+          5
+        ]
+      },
+      {
+        "name": "feIII_aqua6",
+        "split": "holdout",
+        "ligand": "water",
+        "oxidation_state": 3,
+        "atoms": [
+          "Fe",
+          "O",
+          "H",
+          "H",
+          "O",
+          "H",
+          "H",
+          "O",
+          "H",
+          "H",
+          "O",
+          "H",
+          "H",
+          "O",
+          "H",
+          "H",
+          "O",
+          "H",
+          "H"
+        ],
+        "coordinates_angstrom": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            2.02,
+            0.0,
+            0.0
+          ],
+          [
+            2.6058064,
+            -0.7571452000000001,
+            0.0
+          ],
+          [
+            2.6058064,
+            0.7571452000000001,
+            0.0
+          ],
+          [
+            0.0,
+            2.02,
+            0.0
+          ],
+          [
+            0.7571452000000001,
+            2.6058064,
+            0.0
+          ],
+          [
+            -0.7571452000000001,
+            2.6058064,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            2.02
+          ],
+          [
+            0.0,
+            0.7571452000000001,
+            2.6058064
+          ],
+          [
+            0.0,
+            -0.7571452000000001,
+            2.6058064
+          ],
+          [
+            -2.02,
+            -0.0,
+            -0.0
+          ],
+          [
+            -2.6058064,
+            0.7571452000000001,
+            0.0
+          ],
+          [
+            -2.6058064,
+            -0.7571452000000001,
+            -0.0
+          ],
+          [
+            -0.0,
+            -2.02,
+            -0.0
+          ],
+          [
+            -0.7571452000000001,
+            -2.6058064,
+            0.0
+          ],
+          [
+            0.7571452000000001,
+            -2.6058064,
+            -0.0
+          ],
+          [
+            -0.0,
+            -0.0,
+            -2.02
+          ],
+          [
+            0.0,
+            -0.7571452000000001,
+            -2.6058064
+          ],
+          [
+            -0.0,
+            0.7571452000000001,
+            -2.6058064
+          ]
+        ],
+        "charge": 3,
+        "multiplicities": [
+          2,
+          6
+        ]
+      },
+      {
+        "name": "feIII_ammine6",
+        "split": "holdout",
+        "ligand": "ammonia",
+        "oxidation_state": 3,
+        "atoms": [
+          "Fe",
+          "N",
+          "H",
+          "H",
+          "H",
+          "N",
+          "H",
+          "H",
+          "H",
+          "N",
+          "H",
+          "H",
+          "H",
+          "N",
+          "H",
+          "H",
+          "H",
+          "N",
+          "H",
+          "H",
+          "H",
+          "N",
+          "H",
+          "H",
+          "H"
+        ],
+        "coordinates_angstrom": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            2.08,
+            0.0,
+            0.0
+          ],
+          [
+            2.42,
+            -0.9616652224137047,
+            0.0
+          ],
+          [
+            2.42,
+            0.4808326112068521,
+            -0.8328265125462806
+          ],
+          [
+            2.42,
+            0.4808326112068528,
+            0.8328265125462804
+          ],
+          [
+            0.0,
+            2.08,
+            0.0
+          ],
+          [
+            0.9616652224137047,
+            2.42,
+            0.0
+          ],
+          [
+            -0.4808326112068521,
+            2.42,
+            -0.8328265125462806
+          ],
+          [
+            -0.4808326112068528,
+            2.42,
+            0.8328265125462804
+          ],
+          [
+            0.0,
+            0.0,
+            2.08
+          ],
+          [
+            0.0,
+            0.9616652224137047,
+            2.42
+          ],
+          [
+            -0.8328265125462806,
+            -0.4808326112068521,
+            2.42
+          ],
+          [
+            0.8328265125462804,
+            -0.4808326112068528,
+            2.42
+          ],
+          [
+            -2.08,
+            -0.0,
+            -0.0
+          ],
+          [
+            -2.42,
+            0.9616652224137047,
+            0.0
+          ],
+          [
+            -2.42,
+            -0.4808326112068521,
+            -0.8328265125462806
+          ],
+          [
+            -2.42,
+            -0.4808326112068528,
+            0.8328265125462804
+          ],
+          [
+            -0.0,
+            -2.08,
+            -0.0
+          ],
+          [
+            -0.9616652224137047,
+            -2.42,
+            0.0
+          ],
+          [
+            0.4808326112068521,
+            -2.42,
+            -0.8328265125462806
+          ],
+          [
+            0.4808326112068528,
+            -2.42,
+            0.8328265125462804
+          ],
+          [
+            -0.0,
+            -0.0,
+            -2.08
+          ],
+          [
+            0.0,
+            -0.9616652224137047,
+            -2.42
+          ],
+          [
+            -0.8328265125462806,
+            0.4808326112068521,
+            -2.42
+          ],
+          [
+            0.8328265125462804,
+            0.4808326112068528,
+            -2.42
+          ]
+        ],
+        "charge": 3,
+        "multiplicities": [
+          2,
+          6
+        ]
+      }
+    ],
+    "native_temperature_kelvin": 0.0,
+    "reference_temperature_kelvin": 0.0,
+    "reference_orbital_constraint": "RKS singlets; ROKS open shells, uniformly across holdouts",
+    "criteria": {
+      "complete_cases": 4,
+      "maximum_mae_ratio": 0.9,
+      "maximum_error_deterioration_hartree": 0.0015936
+    },
+    "holdout_used_for_fit_or_selection": false
+  },
+  "reference_fingerprints": [
+    {
+      "file": "feII_carbonyl4-m1.json",
+      "sha256": "86bca4654c59b9a2892b3c84a97ae34993ac722a538ef4d9f4d347ec1803fe38"
+    },
+    {
+      "file": "feII_carbonyl4-m5.json",
+      "sha256": "99a00b2d7584fdd19478551a3de75592560acd3266f85bcee779eb6b2f0dfc68"
+    },
+    {
+      "file": "feII_carbonyl6-m1.json",
+      "sha256": "24d00f719b123ffe6d3c0d0939d4ad2da16143b990fd6a097da1dad7adf9c935"
+    },
+    {
+      "file": "feII_carbonyl6-m5.json",
+      "sha256": "3ae952be23c685eba330cae64cda4db8bf38a715daba33f3dc469ca285fb13b7"
+    },
+    {
+      "file": "feIII_aqua6-m2.json",
+      "sha256": "0e3c1d703f6559859c01de8d01b2e165d20ad3db3f22d094a2c59f11de9bb259"
+    },
+    {
+      "file": "feIII_aqua6-m6.json",
+      "sha256": "b939fdbe1c3d6d01dea784b4dcb04cf1083854766a8cb4f9f217cc108e0e806a"
+    },
+    {
+      "file": "feIII_ammine6-m2.json",
+      "sha256": "75939a4c01d7ae36ab001e6abe987a56b02690226f905dd801affc704f8f4017"
+    },
+    {
+      "file": "feIII_ammine6-m6.json",
+      "sha256": "a7fddf409c434c01b3b709122482bfa48aea0a7162e1f5506140c5f8c3cebb96"
+    }
+  ],
+  "predictions": [
+    {
+      "case": "feII_carbonyl4",
+      "baseline_gap_hartree": -0.054993424229493826,
+      "candidate_gap_hartree": -0.09159291223973298,
+      "reference_gap_hartree": -0.08400464754413406,
+      "baseline_error_hartree": 0.029011223314640233,
+      "candidate_error_hartree": -0.007588264695598923
+    },
+    {
+      "case": "feII_carbonyl6",
+      "baseline_gap_hartree": 0.31234907716494575,
+      "candidate_gap_hartree": 0.29761347867982124,
+      "reference_gap_hartree": 0.2536209645913914,
+      "baseline_error_hartree": 0.05872811257355437,
+      "candidate_error_hartree": 0.04399251408842986
+    },
+    {
+      "case": "feIII_aqua6",
+      "baseline_gap_hartree": 0.0027981761069071354,
+      "candidate_gap_hartree": -0.05245652847907678,
+      "reference_gap_hartree": -0.0691460619505051,
+      "baseline_error_hartree": 0.07194423805741224,
+      "candidate_error_hartree": 0.01668953347142832
+    },
+    {
+      "case": "feIII_ammine6",
+      "baseline_gap_hartree": 0.07973581091573578,
+      "candidate_gap_hartree": 0.03630705617235819,
+      "reference_gap_hartree": 0.009455889239234239,
+      "baseline_error_hartree": 0.07027992167650154,
+      "candidate_error_hartree": 0.02685116693312395
+    }
+  ],
+  "metrics": {
+    "baseline": {
+      "mae_hartree": 0.057490873905527096,
+      "maximum_error_hartree": 0.07194423805741224
+    },
+    "candidate": {
+      "mae_hartree": 0.023780369797145262,
+      "maximum_error_hartree": 0.04399251408842986
+    }
+  },
+  "failures": [],
+  "validation_gate": true,
+  "native_source_sha256": "10fead8ea1839455f3677f5f5d263d93e00f9a167e7bf7588b8b060195338604",
+  "native_spin_diagnostics": [
+    {
+      "case": "feII_carbonyl4",
+      "multiplicity": 1,
+      "profile_sha256": "16400c5c9c1e9b037732f98fee74937fdb2ceb37f8ffd2c0b89f091ad93e004b",
+      "checkpoint_sha256": "027ce784f84ff3651d8c9da5ce4b721b217bfa1bf29ba6e45e297a7b7899aed4",
+      "spin_square": -1.0658141036401503e-14,
+      "target_spin_square": 0.0,
+      "absolute_spin_square_error": 1.0658141036401503e-14,
+      "channel_count_residual": 3.552713678800501e-15,
+      "ao_metric_idempotency_residual": 7.571200610900775e-15,
+      "passed": true
+    },
+    {
+      "case": "feII_carbonyl4",
+      "multiplicity": 5,
+      "profile_sha256": "16400c5c9c1e9b037732f98fee74937fdb2ceb37f8ffd2c0b89f091ad93e004b",
+      "checkpoint_sha256": "f854ccb0f74182e426f4342a34bb903541b34c3506f72fee72a1c235da2d832d",
+      "spin_square": 6.042742601728573,
+      "target_spin_square": 6.0,
+      "absolute_spin_square_error": 0.04274260172857325,
+      "channel_count_residual": 1.7763568394002505e-14,
+      "ao_metric_idempotency_residual": 2.964295475749168e-14,
+      "passed": true
+    },
+    {
+      "case": "feII_carbonyl4",
+      "multiplicity": 1,
+      "profile_sha256": "e7bfcf3157d55ffce2be57719c1a4861a321c46a31e248145048f4ff36b46750",
+      "checkpoint_sha256": "6e147c95d84d4e31263e9035187182ec0eb9b1e80db037da1fd89c62e9f89f1a",
+      "spin_square": -1.4210854715202004e-14,
+      "target_spin_square": 0.0,
+      "absolute_spin_square_error": 1.4210854715202004e-14,
+      "channel_count_residual": 1.0658141036401503e-14,
+      "ao_metric_idempotency_residual": 2.3154221595600433e-14,
+      "passed": true
+    },
+    {
+      "case": "feII_carbonyl4",
+      "multiplicity": 5,
+      "profile_sha256": "e7bfcf3157d55ffce2be57719c1a4861a321c46a31e248145048f4ff36b46750",
+      "checkpoint_sha256": "27d34f2ce8813caa6a6b6db7254a9f11d295108a3b7cd318a9e8e11774d87746",
+      "spin_square": 6.0756034029354105,
+      "target_spin_square": 6.0,
+      "absolute_spin_square_error": 0.07560340293541046,
+      "channel_count_residual": 3.552713678800501e-15,
+      "ao_metric_idempotency_residual": 2.6353919047039653e-14,
+      "passed": true
+    },
+    {
+      "case": "feII_carbonyl6",
+      "multiplicity": 1,
+      "profile_sha256": "16400c5c9c1e9b037732f98fee74937fdb2ceb37f8ffd2c0b89f091ad93e004b",
+      "checkpoint_sha256": "7d93dff40ee6d7e506cb92098020521ba4d07f5b9aace4cad10924ce50444d75",
+      "spin_square": -7.105427357601002e-15,
+      "target_spin_square": 0.0,
+      "absolute_spin_square_error": 7.105427357601002e-15,
+      "channel_count_residual": 7.105427357601002e-15,
+      "ao_metric_idempotency_residual": 1.5543122344752192e-15,
+      "passed": true
+    },
+    {
+      "case": "feII_carbonyl6",
+      "multiplicity": 5,
+      "profile_sha256": "16400c5c9c1e9b037732f98fee74937fdb2ceb37f8ffd2c0b89f091ad93e004b",
+      "checkpoint_sha256": "ceb7b3e05fcb879b464f841924a984940f1812bdad80dee27fe8b6f908a9c34c",
+      "spin_square": 6.036959523689621,
+      "target_spin_square": 6.0,
+      "absolute_spin_square_error": 0.036959523689620966,
+      "channel_count_residual": 1.4210854715202004e-14,
+      "ao_metric_idempotency_residual": 4.933293357156643e-14,
+      "passed": true
+    },
+    {
+      "case": "feII_carbonyl6",
+      "multiplicity": 1,
+      "profile_sha256": "e7bfcf3157d55ffce2be57719c1a4861a321c46a31e248145048f4ff36b46750",
+      "checkpoint_sha256": "48a33e2deb0b2278edba49759175301c8ffd44834e2f64c1d09efad7f182787b",
+      "spin_square": -1.4210854715202004e-14,
+      "target_spin_square": 0.0,
+      "absolute_spin_square_error": 1.4210854715202004e-14,
+      "channel_count_residual": 1.4210854715202004e-14,
+      "ao_metric_idempotency_residual": 2.1094237467877974e-15,
+      "passed": true
+    },
+    {
+      "case": "feII_carbonyl6",
+      "multiplicity": 5,
+      "profile_sha256": "e7bfcf3157d55ffce2be57719c1a4861a321c46a31e248145048f4ff36b46750",
+      "checkpoint_sha256": "a638aca329cac90ec7d3ee1cc76a4050ed9204398eb64ba707229d2ac9a76932",
+      "spin_square": 6.084943585644776,
+      "target_spin_square": 6.0,
+      "absolute_spin_square_error": 0.08494358564477622,
+      "channel_count_residual": 7.105427357601002e-15,
+      "ao_metric_idempotency_residual": 4.57522908448027e-13,
+      "passed": true
+    },
+    {
+      "case": "feIII_aqua6",
+      "multiplicity": 2,
+      "profile_sha256": "16400c5c9c1e9b037732f98fee74937fdb2ceb37f8ffd2c0b89f091ad93e004b",
+      "checkpoint_sha256": "bbf83b851e814fc588028d334ab9ef750e31ec4bed651205987e5a050c0c6a40",
+      "spin_square": 0.7597800143583378,
+      "target_spin_square": 0.75,
+      "absolute_spin_square_error": 0.009780014358337752,
+      "channel_count_residual": 7.105427357601002e-15,
+      "ao_metric_idempotency_residual": 2.886579864025407e-15,
+      "passed": true
+    },
+    {
+      "case": "feIII_aqua6",
+      "multiplicity": 6,
+      "profile_sha256": "16400c5c9c1e9b037732f98fee74937fdb2ceb37f8ffd2c0b89f091ad93e004b",
+      "checkpoint_sha256": "4edfa92fe0f615db87a9bb56ac91796112bd6c5991a80dc6de90271578c501cd",
+      "spin_square": 8.750363575985247,
+      "target_spin_square": 8.75,
+      "absolute_spin_square_error": 0.0003635759852471665,
+      "channel_count_residual": 1.4210854715202004e-14,
+      "ao_metric_idempotency_residual": 3.1086244689504383e-15,
+      "passed": true
+    },
+    {
+      "case": "feIII_aqua6",
+      "multiplicity": 2,
+      "profile_sha256": "e7bfcf3157d55ffce2be57719c1a4861a321c46a31e248145048f4ff36b46750",
+      "checkpoint_sha256": "110ae95f5c4bb8893e07d0cabc9921d0c143f230d33c03b4e7b3a56623bdd7d6",
+      "spin_square": 0.7703458242515602,
+      "target_spin_square": 0.75,
+      "absolute_spin_square_error": 0.020345824251560174,
+      "channel_count_residual": 7.105427357601002e-15,
+      "ao_metric_idempotency_residual": 4.6629367034256575e-15,
+      "passed": true
+    },
+    {
+      "case": "feIII_aqua6",
+      "multiplicity": 6,
+      "profile_sha256": "e7bfcf3157d55ffce2be57719c1a4861a321c46a31e248145048f4ff36b46750",
+      "checkpoint_sha256": "4f7c24291e85f6b80bd20a089f10887c89e8cc544799b59d29c0272bfaa7b2c0",
+      "spin_square": 8.750466619830444,
+      "target_spin_square": 8.75,
+      "absolute_spin_square_error": 0.00046661983044415933,
+      "channel_count_residual": 3.552713678800501e-15,
+      "ao_metric_idempotency_residual": 3.1086244689504383e-15,
+      "passed": true
+    },
+    {
+      "case": "feIII_ammine6",
+      "multiplicity": 2,
+      "profile_sha256": "16400c5c9c1e9b037732f98fee74937fdb2ceb37f8ffd2c0b89f091ad93e004b",
+      "checkpoint_sha256": "0fe90f1088ba43e0296b94e1c3310176473f95a154647cd2fa7714353933dbde",
+      "spin_square": 0.7959157635772556,
+      "target_spin_square": 0.75,
+      "absolute_spin_square_error": 0.045915763577255575,
+      "channel_count_residual": 1.0658141036401503e-14,
+      "ao_metric_idempotency_residual": 9.122910760162029e-15,
+      "passed": true
+    },
+    {
+      "case": "feIII_ammine6",
+      "multiplicity": 6,
+      "profile_sha256": "16400c5c9c1e9b037732f98fee74937fdb2ceb37f8ffd2c0b89f091ad93e004b",
+      "checkpoint_sha256": "b35c23e9c6d25dc1fc8d566ef7cab3e28457a0cc916581e48d149269a2b8babe",
+      "spin_square": 8.751388595175033,
+      "target_spin_square": 8.75,
+      "absolute_spin_square_error": 0.0013885951750332026,
+      "channel_count_residual": 1.4210854715202004e-14,
+      "ao_metric_idempotency_residual": 1.8318679906315083e-15,
+      "passed": true
+    },
+    {
+      "case": "feIII_ammine6",
+      "multiplicity": 2,
+      "profile_sha256": "e7bfcf3157d55ffce2be57719c1a4861a321c46a31e248145048f4ff36b46750",
+      "checkpoint_sha256": "1514a8cc3dc6296d1048a1f86a3fca1486b7b9638ae077102eec937068072e70",
+      "spin_square": 0.8459706599707317,
+      "target_spin_square": 0.75,
+      "absolute_spin_square_error": 0.09597065997073173,
+      "channel_count_residual": 3.552713678800501e-15,
+      "ao_metric_idempotency_residual": 2.4313884239290928e-14,
+      "passed": true
+    },
+    {
+      "case": "feIII_ammine6",
+      "multiplicity": 6,
+      "profile_sha256": "e7bfcf3157d55ffce2be57719c1a4861a321c46a31e248145048f4ff36b46750",
+      "checkpoint_sha256": "928660a834442538b2e0c00ec1f4bbf5882883d341bc229d22af261414845bed",
+      "spin_square": 8.751131224599913,
+      "target_spin_square": 8.75,
+      "absolute_spin_square_error": 0.0011312245999128834,
+      "channel_count_residual": 1.4210854715202004e-14,
+      "ao_metric_idempotency_residual": 2.220446049250313e-15,
+      "passed": true
+    }
+  ],
+  "native_spin_diagnostic_gates": {
+    "maximum_absolute_spin_square_error": 0.1,
+    "maximum_metric_idempotency_residual": 1e-07,
+    "maximum_channel_count_residual": 1e-08
+  },
+  "scope": "frozen 300K-trained Fe energy profile tested on four independent zero-T spin-adapted PBE0 holdouts; no universal accuracy claim"
+}

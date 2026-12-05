@@ -1,0 +1,20 @@
+{
+  "schema": "matrix.link.method_manifest.v1",
+  "method_id": "orca-runtime-analytic",
+  "manifest_version": "1.0.1",
+  "status": "frozen",
+  "program": "ORCA",
+  "method": "runtime_declared",
+  "basis": "runtime_declared",
+  "method_declaration": "required_at_invocation",
+  "gradient_mode": "analytic",
+  "symmetry_protocol": "frozen_global_oracle_initial_and_per_iteration_gradient_symmetrization",
+  "optimizer_protocol_id": "link-sonic-optimizer-v2",
+  "optimizer_protocol_version": "2.39.0",
+  "reuse_existing_link_algorithms": true,
+  "molecule_specific_optimizer_patches": false,
+  "backend_specific_optimizer_patches": false,
+  "stationary_points": ["minimum", "transition_state"],
+  "electronic_states": ["closed_shell", "open_shell", "excited_state"],
+  "qm_code_untouched": true
+}

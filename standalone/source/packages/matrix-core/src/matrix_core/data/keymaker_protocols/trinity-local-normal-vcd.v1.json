@@ -1,0 +1,59 @@
+{
+  "schema": "matrix.keymaker.protocol_manifest.v1",
+  "protocol_id": "trinity-local-normal-vcd.v1",
+  "manifest_version": "1.0.0",
+  "status": "approved",
+  "owner_operation": "trinity",
+  "entrypoint": "KEYMAKER",
+  "title": "Unified curvilinear local and normal vibrational spectra",
+  "summary": "Retain the VP2TD reference, promote bounded interactions algebraically, and require numerical operator and spectral qualification before final export.",
+  "calculation_protocol": "spectroscopy.variational.v1",
+  "aliases": [
+    "local_normal_vcd"
+  ],
+  "dependencies": [
+    "zaff-inverse-distance-morse-depth.v1"
+  ],
+  "routes": [
+    {
+      "menu": "prediction_assignment",
+      "action": "trinity.qualify_local_normal_vcd",
+      "option_equals": {}
+    }
+  ],
+  "inputs": [
+    {
+      "name": "request",
+      "schema": "matrix.trinity.local_normal_vcd_request.v1",
+      "required": true
+    }
+  ],
+  "outputs": [
+    {
+      "name": "qualification",
+      "schema": "matrix.trinity.local_normal_vcd_qualification.v1",
+      "required": true
+    }
+  ],
+  "gates": [
+    "Freeze coordinates, units, electronic reference, handedness, kinetic operator and both property surfaces before solving.",
+    "Use curvilinear local XH distances and curvilinear normal complement. Retain mixed quadratic interactions for subsequent treatment.",
+    "Build radial profiles exclusively from K2/K3/K4 and De=9 K2^3/(2 K3^2) using the dependency protocol; no radial scans or experiment-driven changes.",
+    "Acquire full VP2TD X, polyads and electric/magnetic operators once. Refinement subtracts promoted contributions algebraically; external SAM states are not recomputed.",
+    "Convert the magnetic velocity covector using the full coordinate-dependent inverse kinetic metric: B(q)=A(q)G(q), m={B(q),p}/2. Fixed harmonic frequencies are forbidden away from the harmonic limit.",
+    "Independently verify phases, units, harmonic response and transported electric/magnetic moments against the originating calculation.",
+    "Contract primitive operator products before pruning; save their phases with eigenvectors. Use a common contracted ground in all spectator sectors.",
+    "Choose limited promotions and target states from GVPT2 energies, couplings and properties before inspecting experiment.",
+    "Count each physical final state once. Original-Hamiltonian residuals, orthonormality and shared energy/property ground must pass.",
+    "Converge frequencies and both intensities on a fixed field/kinetic operator. Check the targeted spectrum against an independently converged operator-driven response.",
+    "Missing or failed numerical evidence forbids final-spectrum export. Experimental disagreement is reported, never removed by tuning coordinates, sign, frequency or intensity.",
+    "Numerical qualification limits (fixed): {\"basis_change_cm\": 0.15, \"electric_reference_relative\": 0.0001, \"ground_identity\": 1e-08, \"harmonic_change_cm\": 0.05, \"hermiticity\": 1e-08, \"independent_response_change\": 0.002, \"ir_basis_relative\": 0.02, \"magnetic_reference_relative\": 0.0001, \"metric_operator_relative\": 1e-07, \"orthonormality\": 1e-08, \"polyad_loss\": 0.02, \"radial_change_cm\": 0.01, \"ritz_residual_cm\": 1e-05, \"saved_x_change\": 0.0, \"spectral_completeness_relative\": 0.01, \"vcd_basis_relative\": 0.02}"
+  ],
+  "implementation": {
+    "owner_api": "matrix_trinity.local_xh_protocol",
+    "action": "run_local_normal_vcd_qualification"
+  },
+  "coordinate_policy": "One frozen curvilinear chart, local XH distances and normal complement; exact common-frame operator transport.",
+  "backend_policy": "Oracle or verified MAC-STUDIO for production; resume saved vectors and operator integrals.",
+  "change_policy": "new_version_and_explicit_approval"
+}

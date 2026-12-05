@@ -1,0 +1,44 @@
+{
+  "schema": "matrix.keymaker.protocol_manifest.v1",
+  "protocol_id": "trinity-curvilinear-cc-curvatures.v1",
+  "manifest_version": "1.0.0",
+  "status": "approved",
+  "owner_operation": "trinity",
+  "entrypoint": "KEYMAKER",
+  "title": "Optimized coupled-cluster curvature steps in revDSD curvilinear modes",
+  "summary": "Acquire directional curvatures from energy differences with band and adaptive Richardson steps.",
+  "calculation_protocol": "surface.selective_anharmonic.v1",
+  "aliases": [],
+  "dependencies": [
+    "trinity-reference-consistent-composite-field.v1"
+  ],
+  "routes": [],
+  "inputs": [
+    {
+      "name": "frozen_curvilinear_reference",
+      "schema": "matrix.trinity.reference_consistent_composite_request.v1",
+      "required": true
+    }
+  ],
+  "outputs": [
+    {
+      "name": "curvature_evidence",
+      "schema": "matrix.trinity.curvilinear_cc_curvatures.v1",
+      "required": true
+    }
+  ],
+  "gates": [
+    "Use revDSD for every normal mode and for both shells of lower-level energies.",
+    "Take band lengths and adaptive thresholds from Crisci and Barone, Eqs. 6–8 and Table 1.",
+    "Convert the tangent-normalized Cartesian step using the Cartesian derivative of the curvilinear map at the reference, then realize every point with the nonlinear back-transform.",
+    "Use the same geometry and reference at both electronic levels. If the curvature sign changes between levels, use the coupled-cluster outer shell.",
+    "Retain the inner-shell directional slope. Install in the frozen parent field using the reference-consistent composite protocol."
+  ],
+  "implementation": {
+    "owner_api": "matrix_trinity.curvilinear_cc_curvatures",
+    "action": "acquire_curvilinear_cc_curvatures"
+  },
+  "coordinate_policy": "Use a single frozen set of revDSD curvilinear normal modes. No B3LYP mode partition or rectilinear displacement.",
+  "backend_policy": "Reuse matching points at each level. Energies are provided by the caller's qualified revDSD and coupled-cluster evaluators.",
+  "change_policy": "new_version_and_explicit_approval"
+}

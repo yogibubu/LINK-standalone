@@ -1,0 +1,55 @@
+{
+  "schema": "matrix.keymaker.protocol_manifest.v1",
+  "protocol_id": "zaff-incremental-internal.v1",
+  "manifest_version": "1.0.0",
+  "status": "approved",
+  "owner_operation": "architect",
+  "entrypoint": "KEYMAKER",
+  "title": "Incremental individual-coordinate ZAFF fit",
+  "summary": "Fit anchored one-coordinate surfaces, then irreducible two- and three-coordinate residuals with shared parameters and explicit couplings.",
+  "calculation_protocol": "field.fit.v1",
+  "aliases": [
+    "zaff_incremental_internal"
+  ],
+  "dependencies": [],
+  "routes": [
+    {
+      "menu": "prediction_assignment",
+      "action": "architect.incremental_internal_zaff",
+      "option_equals": {}
+    }
+  ],
+  "inputs": [
+    {
+      "name": "request",
+      "schema": "matrix.architect.incremental_internal_request.v1",
+      "required": true
+    }
+  ],
+  "outputs": [
+    {
+      "name": "qualified_incremental_field",
+      "schema": "matrix.architect.incremental_internal_fit.v1",
+      "required": true
+    }
+  ],
+  "gates": [
+    "Every variable identifies an individual primitive or individual ESALC-I coordinate",
+    "Coordinate equivalences are permutations with identical functional forms and shared coefficients",
+    "All equivalent coupling supports are present; coupling terms remain explicit",
+    "One-coordinate fits are frozen before two-coordinate residual fits, which are frozen before three-coordinate fits",
+    "Distance forms use inverse powers, bends use cosine and torsions use integer Fourier harmonics",
+    "Dissociation switches preserve reference anchoring and are continuous through four derivatives",
+    "Declared acquired intervals prohibit extrapolation",
+    "Independent control points qualify every fitted cut before the field is published",
+    "The same fitted coefficients provide energy and derivatives through total degree four",
+    "Finite point and parameter budgets are enforced before fitting"
+  ],
+  "implementation": {
+    "owner_api": "matrix_architect.incremental_internal",
+    "action": "run_incremental_internal_protocol"
+  },
+  "coordinate_policy": "Individual physical coordinates throughout fitting; equivalences constrain parameters without transforming coordinates.",
+  "backend_policy": "Finite predeclared fit and validation tables, with source fingerprints; this owner does not acquire electronic points.",
+  "change_policy": "new_version_and_explicit_approval"
+}

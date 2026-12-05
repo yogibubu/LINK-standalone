@@ -1,0 +1,11 @@
+{
+  "schema": "matrix.gfn2.Fe-spin-profile.v1",
+  "identifier": "MATRIX-Fe-spin-PBE0-TZVP-20261126",
+  "dd_offset_hartree": -0.005576163870602167,
+  "dd_cn_amplitude_hartree": 0.0,
+  "status": "validated",
+  "qualification_sha256": "5baea46385de872597739fe909fd2f64260d405d569257bef0f032392da1e342",
+  "base_spin_parameter_sha256": "59a2dbd5728d9113c71587f9d3d70e638eac42a826927c67565c469bd02cd4a1",
+  "descriptor": "resident-GFN2-CN24/(1+CN24)",
+  "element": 26
+}

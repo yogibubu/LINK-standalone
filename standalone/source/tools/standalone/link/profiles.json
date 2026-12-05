@@ -1,0 +1,75 @@
+{
+  "link": {
+    "title": "LINK standalone — full dependencies",
+    "distribution": "link-standalone",
+    "module": "link_standalone",
+    "requirements": ["matrix-link", "matrix-et", "matrix-pyscf[runtime]"],
+    "exports": {
+      "QMScanBackend": "matrix_link.scan:QMScanBackend",
+      "OptimizerSettings": "matrix_link.optimizer:OptimizerSettings",
+      "optimize_geometry": "matrix_link.optimizer:optimize_geometry",
+      "run_optimization_input": "matrix_link.input_deck:run_optimization_input",
+      "refine_bdpcs3_hbf1": "matrix_link.bdpcs3:refine_bdpcs3_hbf1",
+      "coordinate_model_from_xyzin": "matrix_link.optimizer:coordinate_model_from_xyzin",
+      "plan_sonic_hessian": "matrix_link.sonic_hessian:plan_sonic_hessian",
+      "acquire_sonic_hessian": "matrix_link.sonic_hessian:acquire_sonic_hessian"
+    },
+    "tests": ["tests/test_link_method_manifests.py", "tests/test_matrix_sonic_hessian_plan.py"],
+    "limitations": "Full dependency bundle, including GF and SWITCH; not minimal. XYZ setup/doctor commands have not been implemented. Canonical optimize_geometry consumes a qualified XY ZIN/SONIC contract; this package adds no geometry preprocessing semantics. eT needs a separately installed executable. No installed or scientific qualification is claimed."
+  },
+  "ts": {
+    "title": "LINK TS standalone — full discovery and GUI stack",
+    "distribution": "link-ts-standalone",
+    "module": "link_ts_standalone",
+    "requirements": ["matrix-link", "matrix-et", "matrix-pyscf[runtime]", "matrix-mifune", "matrix-gui[qt]", "matrix-xtb", "matrix-cli"],
+    "fixtures": ["data/lcb26/l1_geometries/records/00490_2_tautomers_91bdfbe3c5.xyz", "data/lcb26/l1_geometries/records/00515_2hyp_88a81b6313.xyz", "docs/science/TS_PRELIMINARY_EXPLORATION_PROTOCOL.md", "packages/matrix-oracle/src/matrix_oracle/data/examples/water_dimer.xyz", "benchmarks/link/noncovalent_optimizer_publication/water_dimer.xyz", "data/lcb26/geometries/PCS2/bicyclo_1.1.0_butane_syn.xyz", "data/lcb26/geometries/PCS2/butadiene.xyz"],
+    "exports": {
+      "QMScanBackend": "matrix_link.scan:QMScanBackend",
+      "OptimizerSettings": "matrix_link.optimizer:OptimizerSettings",
+      "optimize_geometry": "matrix_link.optimizer:optimize_geometry",
+      "run_transition_state_guess_from_minima": "matrix_gui.ts_guess_workflow:run_transition_state_guess_from_minima",
+      "prepare_transition_state_freezing_string": "matrix_gui.ts_guess_freezing_string:prepare_transition_state_freezing_string",
+      "run_transition_state_freezing_string": "matrix_gui.ts_guess_freezing_string:run_transition_state_freezing_string",
+      "prepare_transition_state_complete_string": "matrix_gui.ts_guess_complete_string:prepare_transition_state_complete_string",
+      "run_transition_state_complete_string": "matrix_gui.ts_guess_complete_string:run_transition_state_complete_string",
+      "prepare_transition_state_exploitation": "matrix_gui.ts_guess_exploitation:prepare_transition_state_exploitation",
+      "run_transition_state_exploitation": "matrix_gui.ts_guess_exploitation:run_transition_state_exploitation",
+      "prepare_transition_state_irc_validation": "matrix_gui.ts_guess_exploitation:prepare_transition_state_irc_validation",
+      "run_transition_state_irc_validation": "matrix_gui.ts_guess_exploitation:run_transition_state_irc_validation",
+      "prepare_transition_state_irc_continuation": "matrix_gui.ts_guess_exploitation:prepare_transition_state_irc_continuation",
+      "run_transition_state_irc_continuation": "matrix_gui.ts_guess_exploitation:run_transition_state_irc_continuation"
+    },
+    "tests": ["tests/test_matrix_link_saddle_rfo.py", "tests/test_endpoint_sonic_combination.py", "tests/test_sonic_endpoint_path.py", "tests/test_keymaker_ts_complete_string.py", "tests/test_keymaker_ts_freezing_string.py", "tests/test_link_native_hessian_certification.py", "tests/test_matrix_mifune_ts_validation.py", "tests/test_ts_guess_protocol_resource.py", "tests/test_keymaker_ts_guess.py", "tests/test_keymaker_ts_exploitation.py", "tests/test_keymaker_ts_endpoint_audit.py", "tests/test_keymaker_ts_endpoint_optimization.py"],
+    "limitations": "Includes full TS discovery orchestration, matrix-gui[qt], and matrix-cli for real GUI action dispatch, with their complete requested dependency closure. matrix-xtb is included for direct headless scan imports; external xTB execution still needs an authorized installed executable. Selected tests and canonical CLI/offscreen GUI startup smoke do not certify an electronic multistage campaign or every scientific GUI panel."
+  },
+  "composite": {
+    "title": "LINK composite standalone — external electronic drivers",
+    "distribution": "link-composite-standalone",
+    "module": "link_composite_standalone",
+    "requirements": ["matrix-link", "matrix-et", "matrix-pyscf[runtime]", "matrix-gaussian", "matrix-orca", "matrix-molpro", "matrix-mrcc", "matrix-cfour"],
+    "exports": {
+      "QMScanBackend": "matrix_link.scan:QMScanBackend",
+      "OptimizerSettings": "matrix_link.optimizer:OptimizerSettings",
+      "optimize_geometry": "matrix_link.optimizer:optimize_geometry",
+      "load_composite_protocol": "matrix_link.composite_protocol:load_composite_protocol",
+      "composite_protocol_backend": "matrix_link.composite_protocol:composite_protocol_backend"
+    },
+    "tests": ["tests/test_ppcs2_composite.py", "tests/test_link_method_manifests.py"],
+    "limitations": "Backend adapters and frozen protocols are included; third-party electronic executables and their licenses are not supplied. Signed electronic composition is distinct from FAST composite coordinates. No electronic accuracy, external program installation or scientific freeze certification is claimed."
+  },
+  "fast": {
+    "title": "LINK FAST standalone — current canonical runtime",
+    "distribution": "link-fast-standalone",
+    "module": "link_fast_standalone",
+    "requirements": ["matrix-link", "matrix-et", "matrix-pyscf[runtime]", "matrix-architect"],
+    "exports": {
+      "QMScanBackend": "matrix_link.scan:QMScanBackend",
+      "OptimizerSettings": "matrix_link.optimizer:OptimizerSettings",
+      "optimize_geometry": "matrix_link.optimizer:optimize_geometry",
+      "LimitedMemoryBFGS": "matrix_link.optimizer_limited_memory:LimitedMemoryBFGS",
+      "create_resident_calculator": "matrix_link.resident_calculators:create_resident_calculator"
+    },
+    "tests": ["tests/test_matrix_link_limited_memory.py::test_two_loop_matches_explicit_inverse_bfgs_product", "tests/test_matrix_link_limited_memory.py::test_history_is_bounded_and_bad_curvature_is_skipped", "tests/test_matrix_link_limited_memory.py::test_state_round_trip_is_strict_and_finite", "tests/test_matrix_link_native_sycart.py", "tests/test_resident_calculator_boundary.py::test_resident_calculator_registry_has_one_production_identity_per_model"],
+    "limitations": "Current-source matrix_gfn2 calculator identity, not the historical manuscript tblite snapshot. FAST manuscript FF/MM definitions remain unimplemented/unqualified in that scientific scope; bundling other existing calculator code does not complete them. No scaling benchmark, supported-system campaign, historical reproduction or scientific certification is claimed."
+  }
+}

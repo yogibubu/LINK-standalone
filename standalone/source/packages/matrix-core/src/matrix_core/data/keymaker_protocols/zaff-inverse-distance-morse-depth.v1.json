@@ -1,0 +1,54 @@
+{
+  "schema": "matrix.keymaker.protocol_manifest.v1",
+  "protocol_id": "zaff-inverse-distance-morse-depth.v1",
+  "manifest_version": "1.0.0",
+  "status": "approved",
+  "owner_operation": "architect",
+  "entrypoint": "KEYMAKER",
+  "title": "Derivative-defined inverse-distance XH potential",
+  "summary": "Preserve K2, K3 and K4, impose the Morse dissociation depth from K2/K3, and contract certified radial functions before CI.",
+  "calculation_protocol": "field.fit.v1",
+  "aliases": [
+    "xh_inverse_distance_morse_depth"
+  ],
+  "dependencies": [],
+  "routes": [
+    {
+      "menu": "prediction_assignment",
+      "action": "architect.xh_inverse_distance",
+      "option_equals": {}
+    }
+  ],
+  "inputs": [
+    {
+      "name": "request",
+      "schema": "matrix.architect.radial_morse_depth_request.v1",
+      "required": true
+    }
+  ],
+  "outputs": [
+    {
+      "name": "radial_profiles",
+      "schema": "matrix.architect.radial_morse_depth_result.v1",
+      "required": true
+    }
+  ],
+  "gates": [
+    "Individual physical XH distances with explicit units and source/reference SHA-256 fingerprints",
+    "The input contains only the equilibrium distance and derivatives K2, K3 and K4; K2 is positive and K3 negative",
+    "Transform the diagonal jet to x=1-Re/R analytically; do not acquire or fit additional radial energies",
+    "De is fixed to 9*K2^3/(2*K3^2), independently of experiment",
+    "Complete dV/dx=2*c2*x*(P(x)^2+epsilon*x^(2m)) with epsilon=0.001 and the first feasible degree m in 3..8; the positive Gram segment toward zero free coefficients fixes the depth uniquely",
+    "Exactly preserve K2/K3/K4 and certify a repulsive single well with the prescribed finite dissociation limit",
+    "Production XH DVR/CI uses matrix_pdvci.local_xh.contracted_xh_dvr_mode; arbitrary-depth and quartic profiles are rejected",
+    "Grid refinement evaluates only the analytic profile; retain low radial eigenvectors and project operator products before truncation",
+    "Preserve the full VP2TD X and property operators; promote bounded interactions by subtraction/replacement and never recompute external SAM states"
+  ],
+  "implementation": {
+    "owner_api": "matrix_architect.radial_profiles",
+    "action": "run_radial_profile_protocol"
+  },
+  "coordinate_policy": "Individual curvilinear XH distances; normal coordinates for the complement; quadratic couplings restored after local basis construction.",
+  "backend_policy": "Algebraic derivative-to-profile construction, with no radial electronic jobs or spectral fitting.",
+  "change_policy": "new_version_and_explicit_approval"
+}

@@ -1,5 +1,19 @@
 # LINK standalone
 
+## BDPCS3 release
+
+The [BDPCS3 source bundle](standalone/) includes the HBF1 correction and
+weighted IS1 reconstruction from LINK. It exports
+\`refine_bdpcs3_hbf1(atoms, coordinates_angstrom)\` for a converged DPCS3
+geometry and \`run_optimization_input(input_deck, run_dir=..., apply_bdpcs3=True)\`
+for a combined calculation. The combined workflow writes the electronic
+DPCS3 endpoint and the corrected BDPCS3 XYZ as separate files.
+
+The [source manifest](standalone/source-manifest.json) records the source
+commit and file checksums. Follow the [installation instructions](standalone/README.md)
+for this bundle.
+
+
 This repository is the standalone distribution of LINK (v0.1.0rc8).  It contains the
 runtime components required for multi-backend geometry optimization:
 

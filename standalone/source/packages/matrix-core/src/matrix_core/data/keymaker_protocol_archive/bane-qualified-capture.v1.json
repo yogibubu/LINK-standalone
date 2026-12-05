@@ -1,0 +1,55 @@
+{
+  "schema": "matrix.keymaker.protocol_manifest.v1",
+  "protocol_id": "bane-qualified-capture.v1",
+  "manifest_version": "1.0.0",
+  "status": "approved",
+  "owner_operation": "bane",
+  "entrypoint": "KEYMAKER",
+  "title": "Qualified complete-field barrierless capture",
+  "summary": "Run canonical and energy/J-resolved capture with automatic disjoint contacts, independent selection/production and restartable surface integrals.",
+  "calculation_protocol": "kinetics.capture.v1",
+  "aliases": [
+    "bane_qualified_capture"
+  ],
+  "dependencies": [
+    "zaff-contact-field.v1"
+  ],
+  "routes": [
+    {
+      "menu": "prediction_assignment",
+      "action": "bane.qualified_capture",
+      "option_equals": {}
+    }
+  ],
+  "inputs": [
+    {
+      "name": "request",
+      "schema": "matrix.bane.qualified_capture_request.v1",
+      "required": true
+    }
+  ],
+  "outputs": [
+    {
+      "name": "result",
+      "schema": "matrix.bane.qualified_capture_result.v1",
+      "required": true
+    }
+  ],
+  "gates": [
+    "Complete-field qualification and parameter/implementation fingerprints must agree before integration",
+    "Use the original scalar energy for flux; shape-reference offsets are used only for screening",
+    "Automatic exposed-facet ownership, full locked inertia and common separated-fragment zero",
+    "Independent pilot and production streams; no minimization over noisy production estimates",
+    "Checkpoint identity includes field, fragments, surfaces, grids, quadrature and scientific implementation",
+    "Retain contact-resolved replicate counts and verify their sum equals the full capture count",
+    "Report finite-family boundary contributions, correlated thermal uncertainty and separate level/grid/tail convergence",
+    "Entrance capture is not a product-formation coefficient"
+  ],
+  "implementation": {
+    "owner_api": "matrix_kinetics.qualified_capture",
+    "action": "run_qualified_capture"
+  },
+  "coordinate_policy": "Reuse ORACLE attachment membership and SMITH invariant contact coordinates; never infer new sites or symmetry during fitting or integration.",
+  "backend_policy": "Saved electronic data and declared remote numerical host only; no electronic acquisition or observation-role changes.",
+  "change_policy": "new_version_and_explicit_approval"
+}

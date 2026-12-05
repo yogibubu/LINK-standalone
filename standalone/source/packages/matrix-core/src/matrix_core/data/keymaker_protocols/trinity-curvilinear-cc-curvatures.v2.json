@@ -1,0 +1,45 @@
+{
+  "schema": "matrix.keymaker.protocol_manifest.v1",
+  "protocol_id": "trinity-curvilinear-cc-curvatures.v2",
+  "manifest_version": "2.0.0",
+  "status": "approved",
+  "owner_operation": "trinity",
+  "entrypoint": "KEYMAKER",
+  "title": "Coupled-cluster curvatures sampled in quadraticized curvilinear variables",
+  "summary": "Use optimized energy steps in separable quadraticized variables and return physical curvatures including the force connection.",
+  "calculation_protocol": "surface.selective_anharmonic.v1",
+  "aliases": [],
+  "dependencies": [
+    "trinity-curvilinear-cc-curvatures.v1"
+  ],
+  "routes": [],
+  "inputs": [
+    {
+      "name": "frozen_reference_and_coordinate_map",
+      "schema": "matrix.trinity.quadraticized_curvature_request.v2",
+      "required": true
+    }
+  ],
+  "outputs": [
+    {
+      "name": "curvature_evidence",
+      "schema": "matrix.trinity.curvilinear_cc_curvatures.v2",
+      "required": true
+    }
+  ],
+  "gates": [
+    "Keep the frozen revDSD physical coordinate basis and use the same geometry at both electronic levels.",
+    "Reuse the LINK Morse, Gaussian or periodic map separately for each physical coordinate; the anchor Jacobian must be the identity.",
+    "Use the established optimized inner step and lower-level outer shell in the sampling variable. Reject branch scaling rather than moving a requested point.",
+    "Return the acquired force and transform the curvature back: H_q=H_u+g_u F_second_at_origin. For Morse, H_q=H_u-alpha*g_u.",
+    "The default outer coupled-cluster shell checks the inner-shell estimate; return its Richardson force and curvature as the primary derivatives. Keep the cheaper estimate separately.",
+    "Keep the physical nuclear kinetic operator. Sampling quadraticization is distinct from the optimizer trust metric."
+  ],
+  "implementation": {
+    "owner_api": "matrix_trinity.quadraticized_cc_curvatures",
+    "action": "acquire_quadraticized_cc_curvatures"
+  },
+  "coordinate_policy": "Pure separable maps on the existing curvilinear coordinates; original q frame for returned derivatives.",
+  "backend_policy": "Reuse matching points at each level. Energies are provided by the caller's qualified revDSD and coupled-cluster evaluators.",
+  "change_policy": "new_version_and_explicit_approval"
+}

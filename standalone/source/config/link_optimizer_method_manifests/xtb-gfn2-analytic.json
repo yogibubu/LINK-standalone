@@ -1,0 +1,31 @@
+{
+  "schema": "matrix.link.method_manifest.v1",
+  "method_id": "xtb-gfn2-analytic",
+  "manifest_version": "1.1.1",
+  "status": "frozen",
+  "program": "xTB",
+  "method": "GFN2-xTB",
+  "basis": "internal_gfn2_parameterization",
+  "method_declaration": "qualified_campaign",
+  "gradient_mode": "analytic",
+  "symmetry_protocol": "frozen_global_oracle_initial_and_per_iteration_gradient_symmetrization",
+  "optimizer_protocol_id": "link-sonic-optimizer-v2",
+  "optimizer_protocol_version": "2.39.0",
+  "reuse_existing_link_algorithms": true,
+  "molecule_specific_optimizer_patches": false,
+  "qualified_campaign": "xtb-final-geometry-seed-protocol-2.10.0",
+  "frozen_step_records": [
+    {"system": "cubane", "native_steps": 4, "link_steps": 3},
+    {"system": "xylose", "native_steps": 9, "link_steps": 7},
+    {"system": "glucose", "native_steps": 11, "link_steps": 7},
+    {"system": "fructose", "native_steps": 8, "link_steps": 7},
+    {"system": "saccharin", "native_steps": 6, "link_steps": 5},
+    {"system": "ferrocene", "native_steps": 11, "link_steps": 6},
+    {"system": "water_dimer_pseudobonds", "native_steps": 7, "link_steps": 7},
+    {"system": "water_dimer_exponential", "native_steps": 7, "link_steps": 7}
+  ],
+  "stationary_points": ["minimum"],
+  "electronic_states": ["closed_shell"],
+  "backend_specific_optimizer_patches": false,
+  "qm_code_untouched": true
+}
